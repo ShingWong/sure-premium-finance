@@ -24,6 +24,23 @@ import {
 import type { PfExecutionContext } from "./tx-context.js";
 import { assertPfExecutionContext } from "./tx-context.js";
 import {
+  buildBorrowerRefundJournal,
+  buildCancellationJournal,
+  buildDisbursementPaidJournal,
+  buildFundingJournal,
+  buildLateFeeJournal,
+  buildPaymentJournal,
+  buildPaymentReversalJournal,
+  buildUpfrontCollectionJournal,
+  computeFundingChargeSummary,
+  createPfAccountingState,
+  dispatchPfJournal,
+  loadPfAccountingState,
+  recordEventJournalLinkTransactionId,
+  updatePfAccountingState,
+  type PfContractAccountingState,
+} from "./accounting-bridge.js";
+import {
   mapContractRow,
   mapInstallmentRow,
   loadContractRow,
@@ -443,6 +460,9 @@ export async function fundContract(
     });
   }
   assertSoD(ctx, nullableStr(contractRow.created_by), "premium-finance:contract:fund");
+  // Fail closed on any unsupported charge component, negative amount, or
+  // unsupported funding mode BEFORE any funding mutation commits.
+  const fundingSummary = computeFundingChargeSummary(contractRow);
   const now = nowIso(ctx);
   await updateOptimistic(ctx.tx, "pf_contracts", ctx.companyId, contractId, expectedVersion, {
     status: "active",
@@ -498,6 +518,27 @@ export async function fundContract(
       disbursementIds,
     },
   });
+  await createPfAccountingState(ctx, contractId, {
+    receivable: fundingSummary.totalOfPayments,
+    unearnedInterest: fundingSummary.interestCharge,
+    lateFees: ZERO,
+    upfrontReceivable: fundingSummary.totalUpfront,
+    upfrontCollected: ZERO,
+    carrierPayable: fundingSummary.carrierPayableCredit,
+    creditPayable: ZERO,
+  });
+  const fundingJournal = buildFundingJournal(ctx, {
+    contractRow,
+    contractNumber: str(contractRow.contract_number, contractId),
+    eventId: str(event.id),
+    entryDate: str(event.effectiveDate),
+  });
+  const fundingReceipt = await dispatchPfJournal(ctx, fundingJournal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof fundingReceipt?.transactionId === "string" ? fundingReceipt.transactionId : null,
+  );
   const contract = mapContractRow(await loadContractRow(ctx, contractId));
   const disbRows = await ctx.tx.query(
     "SELECT * FROM pf_carrier_disbursements WHERE company_id = ? AND contract_id = ? ORDER BY id",
@@ -510,8 +551,10 @@ export async function fundContract(
     ...contract,
     contract,
     disbursements,
-    event,
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
     eventId: str(event.id),
+    journal: fundingJournal,
+    ...(fundingReceipt !== null ? { journalReceipt: fundingReceipt } : {}),
     replayed: false,
   };
 }
@@ -631,6 +674,22 @@ export async function assessLateFee(
       requestSha256: requestSha,
     },
   });
+  const accountingState = await loadPfAccountingState(ctx, contractId);
+  await updatePfAccountingState(ctx, contractId, {
+    lateFees: add(accountingState.lateFees, feeResult.feeAmount),
+  });
+  const lateFeeJournal = buildLateFeeJournal(ctx, {
+    contractNumber: str(contractRow.contract_number, contractId),
+    eventId: str(event.id),
+    entryDate: asOfDate,
+    lateFeeAmount: feeResult.feeAmount,
+  });
+  const lateFeeReceipt = await dispatchPfJournal(ctx, lateFeeJournal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof lateFeeReceipt?.transactionId === "string" ? lateFeeReceipt.transactionId : null,
+  );
   const updatedInst = (
     await ctx.tx.query("SELECT * FROM pf_installments WHERE id = ? AND company_id = ?", [
       str(installmentRow.id),
@@ -641,8 +700,10 @@ export async function assessLateFee(
   return {
     contract: mapContractRow(updatedContract),
     installment: updatedInst ? mapInstallmentRow(updatedInst) : null,
-    event,
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
     feeAmount: feeResult.feeAmount,
+    journal: lateFeeJournal,
+    ...(lateFeeReceipt !== null ? { journalReceipt: lateFeeReceipt } : {}),
     replayed: false,
   };
 }
@@ -688,11 +749,68 @@ export async function cancelContract(
       reason: "invalid_contract_status",
     });
   }
-  const payoff = await computePayoffForContract(ctx, contractRow, {
+  const rawPayoff = await computePayoffForContract(ctx, contractRow, {
     payoffDate: cancellationDate,
     cancellationFee: fee,
     ...(input.refundMethodOverride ? { refundMethodOverride: String(input.refundMethodOverride) } : {}),
   });
+  // Authoritative persisted pre-event PF subledger state (Clause G).
+  const preState = await loadPfAccountingState(ctx, contractId);
+  const ruleSet = extractRuleSet(contractRow.rule_params_snapshot_json);
+  const unearnedInterestRefund = min(
+    rawPayoff.unearnedInterestRefund as Rational,
+    preState.unearnedInterest,
+  );
+  const baseReceivable = add(sub(preState.receivable, unearnedInterestRefund), fee);
+  // Apply existing borrower credit first to the contract receivable, then to
+  // any unpaid late-fee receivable; remaining credit becomes refundable.
+  const creditAppliedTo1200 = min(preState.creditPayable, baseReceivable);
+  const post1200 = sub(baseReceivable, creditAppliedTo1200);
+  const after1200Credit = sub(preState.creditPayable, creditAppliedTo1200);
+  const creditAppliedTo1220 = min(after1200Credit, preState.lateFees);
+  const post1220 = sub(preState.lateFees, creditAppliedTo1220);
+  const remainingCredit = sub(after1200Credit, creditAppliedTo1220);
+  const surplusDeMinimisApplied =
+    cmp(remainingCredit, ZERO) > 0 &&
+    cmp(remainingCredit, ruleSet.refundRule.surplusRefundDeMinimis) < 0;
+  const post2200 = surplusDeMinimisApplied ? ZERO : remainingCredit;
+  const netPayoffAmount = add(post1200, post1220);
+  const payoff = {
+    ...rawPayoff,
+    unpaidPrincipal: max(ZERO, sub(preState.receivable, preState.unearnedInterest)),
+    unpaidScheduledInterest: preState.unearnedInterest,
+    unearnedInterestRefund,
+    unpaidLateFees: preState.lateFees,
+    unappliedCashCredits: preState.creditPayable,
+    cancellationFee: fee,
+    netPayoffAmount,
+    rawSurplus: remainingCredit,
+    surplusDueBorrower: surplusDeMinimisApplied ? ZERO : remainingCredit,
+    surplusDeMinimisApplied,
+  };
+  const accountingBefore = {
+    receivable: preState.receivable,
+    unearnedInterest: preState.unearnedInterest,
+    lateFees: preState.lateFees,
+    creditPayable: preState.creditPayable,
+  };
+  const accountingAfter = {
+    receivable: post1200,
+    unearnedInterest: ZERO,
+    lateFees: post1220,
+    creditPayable: post2200,
+  };
+  const postState: PfContractAccountingState = {
+    id: preState.id,
+    version: preState.version + 1,
+    receivable: post1200,
+    unearnedInterest: ZERO,
+    lateFees: post1220,
+    upfrontReceivable: preState.upfrontReceivable,
+    upfrontCollected: preState.upfrontCollected,
+    carrierPayable: preState.carrierPayable,
+    creditPayable: post2200,
+  };
   const now = nowIso(ctx);
   await updateOptimistic(ctx.tx, "pf_contracts", ctx.companyId, contractId, expectedVersion, {
     status: "cancelled",
@@ -739,15 +857,40 @@ export async function cancelContract(
       cancellationDate,
       cancellationFee: fee,
       payoff,
+      accountingBefore,
+      accountingAfter,
       requestSha256: requestSha,
     },
   });
+  await updatePfAccountingState(ctx, contractId, {
+    receivable: post1200,
+    unearnedInterest: ZERO,
+    lateFees: post1220,
+    creditPayable: post2200,
+  });
+  const cancellationJournal = buildCancellationJournal(ctx, {
+    contractNumber: str(contractRow.contract_number, contractId),
+    eventId: str(event.id),
+    entryDate: cancellationDate,
+    preState,
+    postState,
+    unearnedInterestRefund,
+    cancellationFee: fee,
+  });
+  const cancellationReceipt = await dispatchPfJournal(ctx, cancellationJournal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof cancellationReceipt?.transactionId === "string" ? cancellationReceipt.transactionId : null,
+  );
   const contract = mapContractRow(await loadContractRow(ctx, contractId));
   return {
     ...contract,
     contract,
     payoff,
-    event,
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
+    journal: cancellationJournal,
+    ...(cancellationReceipt !== null ? { journalReceipt: cancellationReceipt } : {}),
     replayed: false,
   };
 }
@@ -837,6 +980,7 @@ export async function postPayment(
   const allocations: Record<string, any>[] = [];
   let totalPrincipalAllocated = ZERO;
   let totalInterestAllocated = ZERO;
+  let totalLateFeeAllocated = ZERO;
   const now = nowIso(ctx);
   for (const row of candidates) {
     if (cmp(remaining, ZERO) <= 0) break;
@@ -887,6 +1031,7 @@ export async function postPayment(
     paidMap.set(installmentNo, paidLateAfter);
     totalPrincipalAllocated = add(totalPrincipalAllocated, principalPaid);
     totalInterestAllocated = add(totalInterestAllocated, interestPaid);
+    totalLateFeeAllocated = add(totalLateFeeAllocated, latePaid);
     allocations.push({
       installmentNo,
       lateFeePaid: latePaid,
@@ -946,6 +1091,32 @@ export async function postPayment(
       paymentMethod,
     },
   });
+  const accountingState = await loadPfAccountingState(ctx, contractId);
+  await updatePfAccountingState(ctx, contractId, {
+    receivable: sub(
+      accountingState.receivable,
+      add(totalPrincipalAllocated, totalInterestAllocated),
+    ),
+    unearnedInterest: sub(accountingState.unearnedInterest, totalInterestAllocated),
+    lateFees: sub(accountingState.lateFees, totalLateFeeAllocated),
+    creditPayable: add(accountingState.creditPayable, unappliedCash),
+  });
+  const paymentJournal = buildPaymentJournal(ctx, {
+    contractNumber: str(contractRow.contract_number, contractId),
+    eventId: str(event.id),
+    entryDate: effectiveDate,
+    amount,
+    principalAllocated: totalPrincipalAllocated,
+    interestAllocated: totalInterestAllocated,
+    lateFeeAllocated: totalLateFeeAllocated,
+    unappliedCash,
+  });
+  const paymentReceipt = await dispatchPfJournal(ctx, paymentJournal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof paymentReceipt?.transactionId === "string" ? paymentReceipt.transactionId : null,
+  );
   const contract = mapContractRow(await loadContractRow(ctx, contractId));
   return {
     eventId: str(event.id),
@@ -955,7 +1126,9 @@ export async function postPayment(
     allocations,
     unappliedCash,
     contract,
-    event,
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
+    journal: paymentJournal,
+    ...(paymentReceipt !== null ? { journalReceipt: paymentReceipt } : {}),
     replayed: false,
   };
 }
@@ -1012,10 +1185,16 @@ export async function reversePayment(
   assertSoD(ctx, nullableStr(originalRow.created_by), "premium-finance:payment:reverse");
   const originalPayload = reviveRationals(parseJsonColumn(originalRow.payload_json)) as Record<string, any>;
   const originalAllocations = Array.isArray(originalPayload.allocations) ? originalPayload.allocations : [];
+  const originalAmount = readRational(originalRow, "amount");
+  const originalUnappliedCash =
+    originalPayload.unappliedCash !== undefined && originalPayload.unappliedCash !== null
+      ? (originalPayload.unappliedCash as Rational)
+      : ZERO;
   const events = await loadEvents(ctx, contractId);
   const paidMap = paidLateFeeMap(events, originalEventId);
   let totalPrincipalRestored = ZERO;
   let totalInterestRestored = ZERO;
+  let totalLateFeeRestored = ZERO;
   const restoredAllocations: Record<string, unknown>[] = [];
   for (const allocation of originalAllocations) {
     const no = num(allocation.installmentNo);
@@ -1027,6 +1206,7 @@ export async function reversePayment(
     if (!row) notFound("Allocated installment not found", { installmentNo: no });
     const principalPaid = (allocation.principalPaid as Rational) ?? ZERO;
     const interestPaid = (allocation.interestPaid as Rational) ?? ZERO;
+    const lateFeePaid = (allocation.lateFeePaid as Rational) ?? ZERO;
     const currentPaidPrincipal = readRational(row, "paid_principal");
     const currentPaidInterest = readRational(row, "paid_interest");
     const restoredPrincipal = max(ZERO, sub(currentPaidPrincipal, principalPaid));
@@ -1070,6 +1250,7 @@ export async function reversePayment(
     );
     totalPrincipalRestored = add(totalPrincipalRestored, principalPaid);
     totalInterestRestored = add(totalInterestRestored, interestPaid);
+    totalLateFeeRestored = add(totalLateFeeRestored, lateFeePaid);
     restoredAllocations.push({
       installmentNo: no,
       restoredPrincipal,
@@ -1109,7 +1290,7 @@ export async function reversePayment(
     sourceEventId: originalEventId,
     idempotencyKey: String(idempotencyKey),
     effectiveDate,
-    amount: readRational(originalRow, "amount"),
+    amount: originalAmount,
     payload: {
       originalEventId,
       reason,
@@ -1117,6 +1298,38 @@ export async function reversePayment(
       restoredAllocations,
     },
   });
+  const accountingState = await loadPfAccountingState(ctx, contractId);
+  if (cmp(accountingState.creditPayable, originalUnappliedCash) < 0) {
+    invalidState("Borrower credit from the original payment was already applied or refunded", {
+      originalEventId,
+      reason: "borrower_credit_unavailable",
+    });
+  }
+  await updatePfAccountingState(ctx, contractId, {
+    receivable: add(
+      accountingState.receivable,
+      add(totalPrincipalRestored, totalInterestRestored),
+    ),
+    unearnedInterest: add(accountingState.unearnedInterest, totalInterestRestored),
+    lateFees: add(accountingState.lateFees, totalLateFeeRestored),
+    creditPayable: sub(accountingState.creditPayable, originalUnappliedCash),
+  });
+  const reversalJournal = buildPaymentReversalJournal(ctx, {
+    contractNumber: str(contractRow.contract_number, contractId),
+    reversalEventId: str(event.id),
+    entryDate: effectiveDate,
+    amount: originalAmount,
+    principalAllocated: totalPrincipalRestored,
+    interestAllocated: totalInterestRestored,
+    lateFeeAllocated: totalLateFeeRestored,
+    unappliedCash: originalUnappliedCash,
+  });
+  const reversalReceipt = await dispatchPfJournal(ctx, reversalJournal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof reversalReceipt?.transactionId === "string" ? reversalReceipt.transactionId : null,
+  );
   const contract = mapContractRow(await loadContractRow(ctx, contractId));
   return {
     eventId: str(event.id),
@@ -1124,7 +1337,9 @@ export async function reversePayment(
     originalEventId,
     restoredAllocations,
     contract,
-    event,
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
+    journal: reversalJournal,
+    ...(reversalReceipt !== null ? { journalReceipt: reversalReceipt } : {}),
     replayed: false,
   };
 }
@@ -1293,7 +1508,7 @@ export async function payDisbursement(
       replayed: true,
     };
   }
-  const { row } = await loadScopedDisbursement(ctx, disbursementId);
+  const { row, contract: contractRow } = await loadScopedDisbursement(ctx, disbursementId);
   const expected =
     input.expectedVersion !== undefined || input.expected_version !== undefined
       ? requireInteger(input.expectedVersion ?? input.expected_version, "expectedVersion", 1)
@@ -1309,8 +1524,9 @@ export async function payDisbursement(
     updated_at: nowIso(ctx),
   });
   const amount = readRational(row, "amount");
+  const contractId = str(row.contract_id);
   const event = await insertEvent(ctx, {
-    contractId: str(row.contract_id),
+    contractId,
     eventType: "disbursement.paid",
     sourceEventId: input.sourceEventId ?? `disbursement:${disbursementId}`,
     idempotencyKey: String(idempotencyKey),
@@ -1319,17 +1535,37 @@ export async function payDisbursement(
     payload: {
       disbursementId,
       carrierId: str(row.carrier_id),
-      contractId: str(row.contract_id),
+      contractId,
       requestSha256: requestSha,
     },
   });
+  const accountingState = await loadPfAccountingState(ctx, contractId);
+  await updatePfAccountingState(ctx, contractId, {
+    carrierPayable: sub(accountingState.carrierPayable, amount),
+  });
+  const disbursementJournal = buildDisbursementPaidJournal(ctx, {
+    contractNumber: str(contractRow.contract_number, contractId),
+    eventId: str(event.id),
+    entryDate: isoDatePart(String(paidAt)),
+    amount,
+  });
+  const disbursementReceipt = await dispatchPfJournal(ctx, disbursementJournal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof disbursementReceipt?.transactionId === "string"
+      ? disbursementReceipt.transactionId
+      : null,
+  );
   const updated = await loadScopedDisbursement(ctx, disbursementId);
   const disbursement = mapDisbursementRow(updated.row);
   return {
     ...disbursement,
     disbursement,
-    event,
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
     eventId: str(event.id),
+    journal: disbursementJournal,
+    ...(disbursementReceipt !== null ? { journalReceipt: disbursementReceipt } : {}),
     replayed: false,
   };
 }
@@ -1361,4 +1597,203 @@ export async function voidDisbursement(
   });
   const updated = await loadScopedDisbursement(ctx, disbursementId);
   return mapDisbursementRow(updated.row);
+}
+
+export async function recordUpfrontCollection(
+  ctx: PfExecutionContext,
+  input: Record<string, any>,
+): Promise<Record<string, unknown>> {
+  assertPfExecutionContext(ctx);
+  assertAuthorized(ctx, "premium-finance:payment:post");
+  const contractId = requireNonEmptyString(input.contractId ?? input.contract_id, "contractId", 200);
+  const effectiveDate = requireIsoDate(
+    input.effectiveDate ?? input.effective_date,
+    "effectiveDate",
+  );
+  const rawKey = input.idempotencyKey ?? input.idempotency_key ?? ctx.idempotencyKey;
+  if (!rawKey) {
+    argError("Explicit idempotencyKey is required", {
+      field: "idempotencyKey",
+      reason: "missing_idempotency_key",
+    });
+  }
+  const idempotencyKey = String(rawKey);
+  const requestedAmount =
+    input.amount === undefined || input.amount === null
+      ? null
+      : asRational(input.amount, "amount");
+  if (requestedAmount !== null) assertPositiveMoney(requestedAmount, "amount");
+  const requestSha = sha256Json({
+    contractId,
+    amount: requestedAmount,
+    effectiveDate,
+  });
+  const existingEvent = await findEventByIdempotencyKey(ctx, idempotencyKey);
+  if (existingEvent) {
+    const payload = reviveRationals(parseJsonColumn(existingEvent.payload_json)) as Record<string, unknown>;
+    if (payload?.requestSha256 !== requestSha) {
+      conflict("Idempotency key reused with a different payload", {
+        reason: "idempotency_payload_mismatch",
+      });
+    }
+    const contractRow = await loadContractRow(ctx, contractId);
+    const state = await loadPfAccountingState(ctx, contractId);
+    return {
+      contract: mapContractRow(contractRow),
+      event: mapEventRow(existingEvent),
+      amount: payload.amount,
+      remainingUpfrontReceivable: state.upfrontReceivable,
+      replayed: true,
+    };
+  }
+  const contractRow = await loadContractRow(ctx, contractId);
+  if (["draft", "pending_funding"].includes(str(contractRow.status))) {
+    invalidState("Contract must be funded before collecting upfront fees and taxes", {
+      contractId,
+      reason: "invalid_contract_status",
+    });
+  }
+  const state = await loadPfAccountingState(ctx, contractId);
+  if (cmp(state.upfrontReceivable, ZERO) <= 0) {
+    conflict("Upfront fees and taxes receivable is already fully collected", {
+      contractId,
+      reason: "upfront_already_collected",
+    });
+  }
+  const collectAmount = requestedAmount ?? state.upfrontReceivable;
+  assertPositiveMoney(collectAmount, "amount");
+  if (cmp(collectAmount, state.upfrontReceivable) > 0) {
+    conflict("Upfront collection exceeds the remaining uncollected receivable", {
+      contractId,
+      reason: "upfront_over_collection",
+      remaining: state.upfrontReceivable,
+    });
+  }
+  const event = await insertEvent(ctx, {
+    contractId,
+    eventType: "upfront.collected",
+    sourceEventId:
+      input.sourceEventId ?? `upfront:${contractId}:${idempotencyKey}`,
+    idempotencyKey,
+    effectiveDate,
+    amount: collectAmount,
+    payload: {
+      contractId,
+      amount: collectAmount,
+      requestSha256: requestSha,
+    },
+  });
+  const nextState = await updatePfAccountingState(ctx, contractId, {
+    upfrontReceivable: sub(state.upfrontReceivable, collectAmount),
+    upfrontCollected: add(state.upfrontCollected, collectAmount),
+  });
+  const journal = buildUpfrontCollectionJournal(ctx, {
+    contractNumber: str(contractRow.contract_number, contractId),
+    eventId: str(event.id),
+    entryDate: effectiveDate,
+    amount: collectAmount,
+  });
+  const receipt = await dispatchPfJournal(ctx, journal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof receipt?.transactionId === "string" ? receipt.transactionId : null,
+  );
+  return {
+    contract: mapContractRow(await loadContractRow(ctx, contractId)),
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
+    amount: collectAmount,
+    remainingUpfrontReceivable: nextState.upfrontReceivable,
+    journal,
+    ...(receipt !== null ? { journalReceipt: receipt } : {}),
+    replayed: false,
+  };
+}
+
+export async function recordBorrowerRefund(
+  ctx: PfExecutionContext,
+  input: Record<string, any>,
+): Promise<Record<string, unknown>> {
+  assertPfExecutionContext(ctx);
+  assertAuthorized(ctx, "premium-finance:payment:post");
+  const contractId = requireNonEmptyString(input.contractId ?? input.contract_id, "contractId", 200);
+  const amount = asRational(input.amount, "amount");
+  assertPositiveMoney(amount, "amount");
+  const effectiveDate = requireIsoDate(
+    input.effectiveDate ?? input.effective_date,
+    "effectiveDate",
+  );
+  const rawKey = input.idempotencyKey ?? input.idempotency_key ?? ctx.idempotencyKey;
+  if (!rawKey) {
+    argError("Explicit idempotencyKey is required", {
+      field: "idempotencyKey",
+      reason: "missing_idempotency_key",
+    });
+  }
+  const idempotencyKey = String(rawKey);
+  const requestSha = sha256Json({ contractId, amount, effectiveDate });
+  const existingEvent = await findEventByIdempotencyKey(ctx, idempotencyKey);
+  if (existingEvent) {
+    const payload = reviveRationals(parseJsonColumn(existingEvent.payload_json)) as Record<string, unknown>;
+    if (payload?.requestSha256 !== requestSha) {
+      conflict("Idempotency key reused with a different payload", {
+        reason: "idempotency_payload_mismatch",
+      });
+    }
+    const state = await loadPfAccountingState(ctx, contractId);
+    return {
+      contract: mapContractRow(await loadContractRow(ctx, contractId)),
+      event: mapEventRow(existingEvent),
+      amount: payload.amount,
+      remainingCreditPayable: state.creditPayable,
+      replayed: true,
+    };
+  }
+  const contractRow = await loadContractRow(ctx, contractId);
+  const state = await loadPfAccountingState(ctx, contractId);
+  if (cmp(amount, state.creditPayable) > 0) {
+    conflict("Borrower refund exceeds the persisted refundable credit balance", {
+      contractId,
+      reason: "refund_exceeds_credit",
+      available: state.creditPayable,
+    });
+  }
+  const event = await insertEvent(ctx, {
+    contractId,
+    eventType: "borrower.refund",
+    sourceEventId:
+      input.sourceEventId ?? `refund:${contractId}:${idempotencyKey}`,
+    idempotencyKey,
+    effectiveDate,
+    amount,
+    payload: {
+      contractId,
+      amount,
+      requestSha256: requestSha,
+    },
+  });
+  const nextState = await updatePfAccountingState(ctx, contractId, {
+    creditPayable: sub(state.creditPayable, amount),
+  });
+  const journal = buildBorrowerRefundJournal(ctx, {
+    contractNumber: str(contractRow.contract_number, contractId),
+    eventId: str(event.id),
+    entryDate: effectiveDate,
+    amount,
+  });
+  const receipt = await dispatchPfJournal(ctx, journal, contractId);
+  await recordEventJournalLinkTransactionId(
+    ctx,
+    str(event.id),
+    typeof receipt?.transactionId === "string" ? receipt.transactionId : null,
+  );
+  return {
+    contract: mapContractRow(await loadContractRow(ctx, contractId)),
+    event: mapEventRow(await loadEventRow(ctx, str(event.id))),
+    amount,
+    remainingCreditPayable: nextState.creditPayable,
+    journal,
+    ...(receipt !== null ? { journalReceipt: receipt } : {}),
+    replayed: false,
+  };
 }

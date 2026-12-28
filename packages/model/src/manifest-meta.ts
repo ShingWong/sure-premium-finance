@@ -258,15 +258,17 @@ export const PF_COMPATIBILITY = Object.freeze({
   minHostApiVersion: "1.0.0",
   maxHostApiVersion: "1.9.9",
   requiredCapabilities: Object.freeze([
-    "ledger.post",
-    "ledger.read",
-    "subledger.invoice",
     "documents.render",
     "vault.seal",
     "audit.append",
-    "trust.assert",
   ] as const),
-  optionalCapabilities: Object.freeze(["demo.contribute"] as const),
+  optionalCapabilities: Object.freeze([
+    "ledger.post",
+    "ledger.read",
+    "subledger.invoice",
+    "trust.assert",
+    "demo.contribute",
+  ] as const),
 });
 
 export const PF_MANIFEST_SKELETON = Object.freeze({
@@ -285,7 +287,15 @@ export const PF_MANIFEST_SKELETON = Object.freeze({
   rbac: PF_RBAC,
   routes: PF_ROUTES,
   reports: PF_REPORTS,
-  coaTemplates: Object.freeze([]),
+  uiEntry: "./packages/ui/dist/vertical-ui.js",
+  migrations: Object.freeze([]),
+  coaTemplates: Object.freeze([
+    Object.freeze({ id: "us-premium-finance-gaap", name: "US Premium Finance (GAAP)" }),
+  ]),
+  demoContributor: Object.freeze({
+    id: "premium-finance",
+    reservedCompanyIds: Object.freeze(["example-pf-company"]),
+  }),
   createRoutes: () => Object.freeze({}),
   createPublicRoutes: () => Object.freeze({}),
 });

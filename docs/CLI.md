@@ -47,13 +47,24 @@ to stderr without the agent envelope.
 
 ## Commands
 
+### Reconciliation
+
+```bash
+pf --db ./pf.db --company co_1 --book book-main reconcile
+```
+
+Computes the exact persisted PF subledger control-account expectations for
+accounts `1200`, `1210`, `1220`, `1230`, `2100`, and `2200` and reports the
+journal link count. With `--agent` the JSON envelope contains the per-company
+signed control balances.
+
 ### Schema
 
 ```bash
 pf --db ./pf.db schema apply
 ```
 
-Applies the idempotent 15-table `pf_*` schema plus all indexes across the
+Applies the idempotent `pf_*` schema plus all indexes across the
 selected SQLite database.
 
 ### Quotes

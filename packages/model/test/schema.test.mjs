@@ -13,12 +13,15 @@ import {
 import { withEngine } from "./engine-helpers.mjs";
 
 const EXPECTED_TABLES = [
+  "pf_accounting_journal_links",
   "pf_ach_authorizations",
   "pf_agencies",
   "pf_borrowers",
   "pf_carriers",
   "pf_carrier_disbursements",
   "pf_contact_inquiries",
+  "pf_contract_accounting_state",
+  "pf_contract_outbox_counters",
   "pf_contracts",
   "pf_installments",
   "pf_jurisdiction_configs",
@@ -30,8 +33,8 @@ const EXPECTED_TABLES = [
   "pf_submission_audit_log",
 ];
 
-test("pf_* schema: 15 tables, exact rational columns, checks and zero float types", () => {
-  assert.equal(PF_TABLES.length, 15);
+test("pf_* schema: 18 tables, exact rational columns, checks and zero float types", () => {
+  assert.equal(PF_TABLES.length, 18);
   assert.deepEqual([...PF_TABLE_NAMES].sort(), [...EXPECTED_TABLES].sort());
   const allowedTypes = new Set(["text", "bigint", "integer", "boolean", "json", "timestamp"]);
   for (const table of PF_TABLES) {
@@ -56,7 +59,7 @@ test("pf_* schema: 15 tables, exact rational columns, checks and zero float type
   assert.deepEqual([...PF_SUPPORTED_ENGINES].sort(), ["postgres", "sqlite", "turso"]);
   for (const engine of PF_SUPPORTED_ENGINES) {
     const rendered = renderPfSchema(engine);
-    assert.equal(rendered.tables.length, 15);
+    assert.equal(rendered.tables.length, 18);
     assert.deepEqual([...rendered.tables].sort(), [...EXPECTED_TABLES].sort());
     const sql = rendered.statements.join("\n");
     assert.ok(!/\b(?:REAL|FLOAT|DOUBLE)\b/i.test(sql), `${engine} DDL must contain no float/real types`);
@@ -73,7 +76,7 @@ test("pf_* schema: SQLite, Turso and PostgreSQL apply idempotently with constrai
       if (!driver) return;
       const first = await applyPfSchema(driver);
       assert.equal(first.engine, engine);
-      assert.equal(first.tables.length, 15);
+      assert.equal(first.tables.length, 18);
       const second = await applyPfSchema(driver);
       assert.deepEqual(second.tables, first.tables);
 

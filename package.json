@@ -5,6 +5,10 @@
   "private": true,
   "license": "AGPL-3.0-or-later OR LicenseRef-Commercial",
   "type": "module",
+  "exports": {
+    "./plugin": "./plugin.mjs",
+    "./ui": "./packages/ui/dist/vertical-ui.js"
+  },
   "engines": {
     "node": ">=22"
   },

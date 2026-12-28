@@ -10,8 +10,8 @@ import {
   rational,
   type Rational,
 } from "@shing.wong/sure-premium-finance-rules";
-import type { PfStoreDriver, PfStoreTransaction } from "./driver.js";
-import { createPfExecutionContext, type PfExecutionContext } from "./tx-context.js";
+import { wrapHostTransaction, type PfStoreDriver, type PfStoreTransaction } from "./driver.js";
+import { createPfExecutionContext, type PfAccountingPorts, type PfExecutionContext } from "./tx-context.js";
 import type { PfPiiVault } from "./pii-vault.js";
 import {
   createAgency,
@@ -47,6 +47,8 @@ import { PF_TABLES } from "@shing.wong/sure-premium-finance-model";
 export const PELICAN_COMPANY_ID = "demo-pelican-pf" as const;
 export const PELICAN_COMPANY_NAME = "Pelican Premium Finance LLC (Demo)" as const;
 export const PELICAN_BOOK_ID = "book-main" as const;
+export const EXAMPLE_PF_COMPANY_ID = "example-pf-company" as const;
+export const EXAMPLE_PF_COMPANY_NAME = "Example Premium Finance LLC (Demo)" as const;
 export const PELICAN_EMAIL_DOMAIN = "pelican-pf.example.invalid" as const;
 export const DEMO_MARKER_KEY = "demo_marker" as const;
 export const DEMO_MARKER_VALUE = "sure-pf-demo-v1" as const;
@@ -61,6 +63,14 @@ export interface PelicanSeedOptions {
   readonly initDemo?: boolean;
   readonly vault?: PfPiiVault;
   readonly now?: Date;
+  readonly companyId?: string;
+  readonly companyName?: string;
+  readonly bookId?: string;
+  readonly accountingPorts?: PfAccountingPorts;
+}
+
+export interface SeedExamplePfOptions extends PelicanSeedOptions {
+  readonly accountingPorts?: PfAccountingPorts;
 }
 
 export interface DemoMarkerState {
@@ -184,10 +194,17 @@ function demoCtx(
   roles: readonly string[],
   vault: PfPiiVault | undefined,
   now: Date,
-  extra: { readonly mfa?: boolean; readonly idempotencyKey?: string } = {},
+  extra: {
+    readonly mfa?: boolean;
+    readonly idempotencyKey?: string;
+    readonly companyId?: string;
+    readonly bookId?: string;
+    readonly accountingPorts?: PfAccountingPorts;
+  } = {},
 ): PfExecutionContext {
   return createPfExecutionContext(tx, {
-    companyId: PELICAN_COMPANY_ID,
+    companyId: extra.companyId ?? PELICAN_COMPANY_ID,
+    bookId: extra.bookId ?? PELICAN_BOOK_ID,
     actorId,
     actorRoles: roles,
     mfaVerifiedAt: extra.mfa ? now.toISOString() : null,
@@ -195,14 +212,18 @@ function demoCtx(
     operationId: `pelican-seed:${actorId}`,
     now,
     ...(vault !== undefined ? { vault } : {}),
+    ...(extra.accountingPorts !== undefined ? { accountingPorts: extra.accountingPorts } : {}),
   });
 }
 
-async function assertNoNonDemoRows(tx: PfStoreTransaction): Promise<void> {
+async function assertNoNonDemoRows(
+  tx: PfStoreTransaction,
+  allowedCompanyId: string = PELICAN_COMPANY_ID,
+): Promise<void> {
   for (const table of PF_TABLES) {
     const rows = await tx.query(`SELECT DISTINCT company_id FROM ${table.name}`);
     for (const row of rows) {
-      if (str(row.company_id) !== PELICAN_COMPANY_ID) {
+      if (str(row.company_id) !== allowedCompanyId) {
         conflict("Database contains non-demo company data; refusing demo seed", {
           reason: "non_demo_data_present",
           table: table.name,
@@ -216,11 +237,14 @@ async function ensureDemoMetadataTable(tx: PfStoreTransaction): Promise<void> {
   await tx.execute("CREATE TABLE IF NOT EXISTS pf_demo_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 }
 
-async function writeDemoMetadata(tx: PfStoreTransaction): Promise<void> {
+async function writeDemoMetadata(
+  tx: PfStoreTransaction,
+  companyId: string = PELICAN_COMPANY_ID,
+): Promise<void> {
   await ensureDemoMetadataTable(tx);
   const entries: readonly (readonly [string, string])[] = [
     [DEMO_MARKER_KEY, DEMO_MARKER_VALUE],
-    ["company_id", PELICAN_COMPANY_ID],
+    ["company_id", companyId],
   ];
   for (const [key, value] of entries) {
     const existing = await tx.query("SELECT key FROM pf_demo_metadata WHERE key = ?", [key]);
@@ -234,6 +258,7 @@ async function writeDemoMetadata(tx: PfStoreTransaction): Promise<void> {
 
 export async function readDemoMarker(
   db: PfStoreTransaction | PfStoreDriver,
+  expectedCompanyId: string = PELICAN_COMPANY_ID,
 ): Promise<DemoMarkerState> {
   const engine = String(db.engineName ?? "sqlite").toLowerCase();
   let tableExists = false;
@@ -258,7 +283,7 @@ export async function readDemoMarker(
   const demoMarker = values.get(DEMO_MARKER_KEY) ?? null;
   const companyId = values.get("company_id") ?? null;
   return {
-    marked: demoMarker === DEMO_MARKER_VALUE && companyId === PELICAN_COMPANY_ID,
+    marked: demoMarker === DEMO_MARKER_VALUE && companyId === expectedCompanyId,
     demoMarker,
     companyId,
   };
@@ -290,57 +315,62 @@ async function countRows(tx: PfStoreTransaction, table: string, where = "", para
   return Number(rows[0]?.n ?? 0);
 }
 
-async function summarize(tx: PfStoreTransaction): Promise<PelicanSeedSummary> {
-  const agencies = await countRows(tx, "pf_agencies", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const carriers = await countRows(tx, "pf_carriers", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const borrowers = await countRows(tx, "pf_borrowers", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const contracts = await countRows(tx, "pf_contracts", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const policies = await countRows(tx, "pf_policies", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const installments = await countRows(tx, "pf_installments", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const disbursements = await countRows(tx, "pf_carrier_disbursements", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const notices = await countRows(tx, "pf_notices", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const achAuthorizations = await countRows(tx, "pf_ach_authorizations", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const paymentNotices = await countRows(tx, "pf_payment_notices", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const contactInquiries = await countRows(tx, "pf_contact_inquiries", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
+async function summarize(
+  tx: PfStoreTransaction,
+  companyId: string = PELICAN_COMPANY_ID,
+  companyName: string = PELICAN_COMPANY_NAME,
+  bookId: string = PELICAN_BOOK_ID,
+): Promise<PelicanSeedSummary> {
+  const agencies = await countRows(tx, "pf_agencies", "WHERE company_id = ?", [companyId]);
+  const carriers = await countRows(tx, "pf_carriers", "WHERE company_id = ?", [companyId]);
+  const borrowers = await countRows(tx, "pf_borrowers", "WHERE company_id = ?", [companyId]);
+  const contracts = await countRows(tx, "pf_contracts", "WHERE company_id = ?", [companyId]);
+  const policies = await countRows(tx, "pf_policies", "WHERE company_id = ?", [companyId]);
+  const installments = await countRows(tx, "pf_installments", "WHERE company_id = ?", [companyId]);
+  const disbursements = await countRows(tx, "pf_carrier_disbursements", "WHERE company_id = ?", [companyId]);
+  const notices = await countRows(tx, "pf_notices", "WHERE company_id = ?", [companyId]);
+  const achAuthorizations = await countRows(tx, "pf_ach_authorizations", "WHERE company_id = ?", [companyId]);
+  const paymentNotices = await countRows(tx, "pf_payment_notices", "WHERE company_id = ?", [companyId]);
+  const contactInquiries = await countRows(tx, "pf_contact_inquiries", "WHERE company_id = ?", [companyId]);
   const byJurisdiction: Record<string, number> = {};
   for (const row of await tx.query(
     "SELECT jurisdiction_code, COUNT(*) AS n FROM pf_contracts WHERE company_id = ? GROUP BY jurisdiction_code ORDER BY jurisdiction_code",
-    [PELICAN_COMPANY_ID],
+    [companyId],
   )) {
     byJurisdiction[str(row.jurisdiction_code)] = Number(row.n);
   }
   const lifecycle: Record<string, number> = {};
   for (const row of await tx.query(
     "SELECT status, COUNT(*) AS n FROM pf_contracts WHERE company_id = ? GROUP BY status ORDER BY status",
-    [PELICAN_COMPANY_ID],
+    [companyId],
   )) {
     lifecycle[str(row.status)] = Number(row.n);
   }
   const noticeTypes: Record<string, number> = {};
   for (const row of await tx.query(
     "SELECT notice_type, COUNT(*) AS n FROM pf_notices WHERE company_id = ? GROUP BY notice_type ORDER BY notice_type",
-    [PELICAN_COMPANY_ID],
+    [companyId],
   )) {
     noticeTypes[str(row.notice_type)] = Number(row.n);
   }
   const paymentNoticeStatuses: Record<string, number> = {};
   for (const row of await tx.query(
     "SELECT status, COUNT(*) AS n FROM pf_payment_notices WHERE company_id = ? GROUP BY status ORDER BY status",
-    [PELICAN_COMPANY_ID],
+    [companyId],
   )) {
     paymentNoticeStatuses[str(row.status)] = Number(row.n);
   }
   const disbursementStatuses: Record<string, number> = {};
   for (const row of await tx.query(
     "SELECT status, COUNT(*) AS n FROM pf_carrier_disbursements WHERE company_id = ? GROUP BY status ORDER BY status",
-    [PELICAN_COMPANY_ID],
+    [companyId],
   )) {
     disbursementStatuses[str(row.status)] = Number(row.n);
   }
   return {
-    companyId: PELICAN_COMPANY_ID,
-    companyName: PELICAN_COMPANY_NAME,
-    bookId: PELICAN_BOOK_ID,
+    companyId,
+    companyName,
+    bookId,
     agencies,
     carriers,
     borrowers,
@@ -361,8 +391,13 @@ async function summarize(tx: PfStoreTransaction): Promise<PelicanSeedSummary> {
   };
 }
 
-async function verifyCompleteness(tx: PfStoreTransaction): Promise<void> {
-  const summary = await summarize(tx);
+async function verifyCompleteness(
+  tx: PfStoreTransaction,
+  companyId: string = PELICAN_COMPANY_ID,
+  bookId: string = PELICAN_BOOK_ID,
+  accountingPorts?: PfAccountingPorts,
+): Promise<void> {
+  const summary = await summarize(tx, companyId);
   const fail = (reason: string, detail: Record<string, unknown>): never => {
     throw new PfError("E_PF_INTERNAL", "Demo sample dataset failed completeness verification", {
       reason,
@@ -398,19 +433,19 @@ async function verifyCompleteness(tx: PfStoreTransaction): Promise<void> {
   // Verify effective years span 2026 and 2027 and all contracts reconcile installments and policies.
   const yearRows = await tx.query(
     "SELECT DISTINCT effective_year FROM pf_contracts WHERE company_id = ? ORDER BY effective_year",
-    [PELICAN_COMPANY_ID],
+    [companyId],
   );
   const years = yearRows.map((row) => Number(row.effective_year));
   if (!years.includes(2026) || !years.includes(2027)) fail("effective_year_span", { years });
   const ctx = createPfExecutionContext(tx, {
-    companyId: PELICAN_COMPANY_ID,
+    companyId: companyId,
     actorId: "seed_verify",
     actorRoles: ["pf_admin"],
     mfaVerifiedAt: DETERMINISTIC_NOW,
     operationId: "seed_verify",
     now: new Date(DETERMINISTIC_NOW),
   });
-  const contractRows = await tx.query("SELECT * FROM pf_contracts WHERE company_id = ? ORDER BY id", [PELICAN_COMPANY_ID]);
+  const contractRows = await tx.query("SELECT * FROM pf_contracts WHERE company_id = ? ORDER BY id", [companyId]);
   for (const contract of contractRows) {
     const contractId = str(contract.id);
     const installments = await listContractInstallments(ctx, contractId);
@@ -440,22 +475,30 @@ async function seedInsideTransaction(
   tx: PfStoreTransaction,
   options: PelicanSeedOptions,
 ): Promise<{ summary: PelicanSeedSummary; alreadySeeded: boolean; forcedReseed: boolean }> {
-  await assertNoNonDemoRows(tx);
-  const demoRows = await countRows(tx, "pf_agencies", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
-  const marker = await readDemoMarker(tx);
-  if (!marker.marked) {
-    if (options.initDemo === true && demoRows === 0) {
-      await writeDemoMetadata(tx);
-    } else {
-      conflict("Demo database is missing the explicit pf_demo_metadata marker; run initializeDemoDatabase / --init-demo on an empty database first", {
-        reason: "demo_marker_missing",
-      });
+  const companyId = options.companyId ?? PELICAN_COMPANY_ID;
+  const companyName =
+    options.companyName ??
+    (companyId === PELICAN_COMPANY_ID ? PELICAN_COMPANY_NAME : EXAMPLE_PF_COMPANY_NAME);
+  const bookId = options.bookId ?? PELICAN_BOOK_ID;
+  const accountingPorts = options.accountingPorts;
+  await assertNoNonDemoRows(tx, companyId);
+  const demoRows = await countRows(tx, "pf_agencies", "WHERE company_id = ?", [companyId]);
+  if (companyId === PELICAN_COMPANY_ID) {
+    const marker = await readDemoMarker(tx);
+    if (!marker.marked) {
+      if (options.initDemo === true && demoRows === 0) {
+        await writeDemoMetadata(tx);
+      } else {
+        conflict("Demo database is missing the explicit pf_demo_metadata marker; run initializeDemoDatabase / --init-demo on an empty database first", {
+          reason: "demo_marker_missing",
+        });
+      }
     }
   }
   if (demoRows > 0) {
     if (options.ifAlreadySeeded === "verify") {
-      await verifyCompleteness(tx);
-      return { summary: await summarize(tx), alreadySeeded: true, forcedReseed: false };
+      await verifyCompleteness(tx, companyId, bookId, accountingPorts);
+      return { summary: await summarize(tx, companyId, companyName, bookId), alreadySeeded: true, forcedReseed: false };
     }
     if (options.force !== true) {
       conflict("Pelican demo dataset is already seeded; pass force to re-seed", {
@@ -463,6 +506,9 @@ async function seedInsideTransaction(
       });
     }
     const cleanupOrder = [
+      "pf_accounting_journal_links",
+      "pf_contract_outbox_counters",
+      "pf_contract_accounting_state",
       "pf_submission_audit_log",
       "pf_notices",
       "pf_payment_notices",
@@ -480,19 +526,20 @@ async function seedInsideTransaction(
       "pf_jurisdiction_configs",
     ];
     for (const table of cleanupOrder) {
-      await tx.execute(`DELETE FROM ${table} WHERE company_id = ?`, [PELICAN_COMPANY_ID]);
+      await tx.execute(`DELETE FROM ${table} WHERE company_id = ?`, [companyId]);
     }
   }
   const baseNow = options.now ?? new Date(DETERMINISTIC_NOW);
   const vault = options.vault;
   let sequence = 0;
   const nextDate = (offsetSeconds = 0): Date => new Date(baseNow.getTime() + (sequence++) * 1000 + offsetSeconds * 1000);
+  const demoExtras = { companyId, bookId, ...(accountingPorts !== undefined ? { accountingPorts } : {}) };
   const admin = (now: Date, idem?: string, mfa = true) =>
-    demoCtx(tx, "demo_admin", ["pf_admin"], vault, now, { mfa, ...(idem ? { idempotencyKey: idem } : {}) });
+    demoCtx(tx, "demo_admin", ["pf_admin"], vault, now, { ...demoExtras, mfa, ...(idem ? { idempotencyKey: idem } : {}) });
   const underwriter = (now: Date, idem?: string) =>
-    demoCtx(tx, "demo_underwriter", ["pf_underwriter"], vault, now, { ...(idem ? { idempotencyKey: idem } : {}) });
+    demoCtx(tx, "demo_underwriter", ["pf_underwriter"], vault, now, { ...demoExtras, ...(idem ? { idempotencyKey: idem } : {}) });
   const servicer = (now: Date, idem?: string, mfa = false) =>
-    demoCtx(tx, "demo_servicer", ["pf_servicer"], vault, now, { mfa, ...(idem ? { idempotencyKey: idem } : {}) });
+    demoCtx(tx, "demo_servicer", ["pf_servicer"], vault, now, { ...demoExtras, mfa, ...(idem ? { idempotencyKey: idem } : {}) });
 
   const agencyIds: string[] = [];
   for (const agency of AGENCIES) {
@@ -678,14 +725,14 @@ async function seedInsideTransaction(
         await issueNotice(servicer(nextDate()), { contractId, noticeType: "intent_to_cancel" });
         await tx.execute(
           "UPDATE pf_contracts SET status = 'notice_of_intent', version = version + 1, updated_at = ? WHERE id = ? AND company_id = ?",
-          [nextDate().toISOString(), contractId, PELICAN_COMPANY_ID],
+          [nextDate().toISOString(), contractId, companyId],
         );
       }
 
       if (spec.lifecycle === "cancelled") {
         await issueNotice(servicer(nextDate()), { contractId, noticeType: "cancellation" });
         const latest = (
-          await tx.query("SELECT version FROM pf_contracts WHERE id = ? AND company_id = ?", [contractId, PELICAN_COMPANY_ID])
+          await tx.query("SELECT version FROM pf_contracts WHERE id = ? AND company_id = ?", [contractId, companyId])
         )[0]!;
         const cancellationDate = spec.index === 15 ? "2026-04-01" : "2026-08-01";
         const fee = money(spec.index === 15 ? "25.00" : "15.00");
@@ -699,7 +746,7 @@ async function seedInsideTransaction(
 
       if (spec.lifecycle === "paid_off") {
         const latestContract = (
-          await tx.query("SELECT * FROM pf_contracts WHERE id = ? AND company_id = ?", [contractId, PELICAN_COMPANY_ID])
+          await tx.query("SELECT * FROM pf_contracts WHERE id = ? AND company_id = ?", [contractId, companyId])
         )[0]!;
         const total = readRational(latestContract, "total_of_payments");
         await postPayment(servicer(nextDate(), `pelican-paidoff-${spec.index}`), {
@@ -825,8 +872,8 @@ async function seedInsideTransaction(
     message: "Demo request for commercial property coverage financing.",
   });
 
-  await verifyCompleteness(tx);
-  return { summary: await summarize(tx), alreadySeeded: false, forcedReseed: options.force === true };
+  await verifyCompleteness(tx, companyId, bookId, accountingPorts);
+  return { summary: await summarize(tx, companyId, companyName, bookId), alreadySeeded: false, forcedReseed: options.force === true };
 }
 
 /**
@@ -846,6 +893,116 @@ export async function seedPelicanSampleData(
   }
   const outcome = await withDeterministicIds(() =>
     driver.withTransaction(async (tx) => seedInsideTransaction(tx, options)),
+  );
+  return {
+    ...outcome.summary,
+    ...(outcome.alreadySeeded ? { alreadySeeded: true } : {}),
+    ...(outcome.forcedReseed ? { forcedReseed: true } : {}),
+  };
+}
+
+export interface SeedExamplePfResult extends PelicanSeedSummary {}
+
+function adaptExampleDriver(input: any): { driver: PfStoreDriver; owns: boolean; accountingPorts?: PfAccountingPorts; bookId?: string; companyId?: string } {
+  // A PF execution context: seed inside its existing transaction.
+  if (input && typeof input === "object" && input.tx && typeof input.tx.query === "function" && typeof input.tx.execute === "function") {
+    const driver: PfStoreDriver = {
+      engineName: input.tx.engineName,
+      query: (sql, params) => input.tx.query(sql, params),
+      execute: (sql, params) => input.tx.execute(sql, params),
+      withTransaction: async (fn) => fn(input.tx),
+      close: async () => undefined,
+    };
+    return {
+      driver,
+      owns: false,
+      ...(input.bookId !== undefined ? { bookId: String(input.bookId) } : {}),
+      ...(input.companyId !== undefined ? { companyId: String(input.companyId) } : {}),
+      ...(input.accountingPorts !== undefined ? { accountingPorts: input.accountingPorts as PfAccountingPorts } : {}),
+    };
+  }
+  if (input && typeof input === "object" && typeof input.withTransaction === "function") {
+    const looksLikeHostDriver =
+      typeof (input as any).bindingName === "string" || typeof (input as any).schemaVersion === "function";
+    if (looksLikeHostDriver) {
+      const wrapped = wrapHostTransaction(input as Record<string, unknown>);
+      const driver: PfStoreDriver = {
+        engineName: wrapped.engineName,
+        query: (sql, params) => wrapped.query(sql, params),
+        execute: (sql, params) => wrapped.execute(sql, params),
+        withTransaction: (fn) =>
+          input.withTransaction(async (tx: any) => fn(wrapHostTransaction(tx))),
+        close: async () => input.close?.(),
+      };
+      return { driver, owns: false };
+    }
+    const maybePorts =
+      input.accountingPorts ??
+      (typeof input.ledgerPost === "object" || typeof input.enqueueOutboxJournal === "function" || typeof input.enqueueOutboxJournal === "object"
+        ? {
+            ...(input.ledgerPost ? { ledgerPost: input.ledgerPost } : {}),
+            ...(input.enqueueOutboxJournal ? { enqueueOutboxJournal: input.enqueueOutboxJournal } : {}),
+          }
+        : undefined);
+    return {
+      driver: input as PfStoreDriver,
+      owns: false,
+      ...(maybePorts ? { accountingPorts: maybePorts } : {}),
+      ...(input.accountingBookId ? { bookId: String(input.accountingBookId) } : {}),
+      ...(input.companyId ? { companyId: String(input.companyId) } : {}),
+    };
+  }
+  if (input && typeof input === "object" && input.driver && typeof input.driver.withTransaction === "function") {
+    const adapted = adaptExampleDriver(input.driver);
+    return {
+      ...adapted,
+      ...(input.bookId !== undefined ? { bookId: String(input.bookId) } : {}),
+      ...(input.companyId !== undefined ? { companyId: String(input.companyId) } : {}),
+      ...(input.ports !== undefined
+        ? { accountingPorts: input.ports as PfAccountingPorts }
+        : input.accountingPorts !== undefined
+          ? { accountingPorts: input.accountingPorts as PfAccountingPorts }
+          : adapted.accountingPorts !== undefined
+            ? { accountingPorts: adapted.accountingPorts }
+            : {}),
+    };
+  }
+  throw new PfError("E_PF_CLI_ARGS", "seedExamplePfCompany requires a store driver or execution context", {
+    reason: "invalid_driver",
+  });
+}
+
+/**
+ * Seed the reserved Mode A demo company `example-pf-company` with the
+ * deterministic 28-contract dataset, using the caller's PF database /
+ * accounting ports (Mode A host ledgerPost or Mode B outbox). The caller is
+ * responsible for creating the company/book and applying
+ * `us-premium-finance-gaap` when invoked inside a Mode A host.
+ */
+export async function seedExamplePfCompany(
+  ctxOrDriver: any,
+  options: SeedExamplePfOptions = {},
+): Promise<SeedExamplePfResult> {
+  const adapted = adaptExampleDriver(ctxOrDriver);
+  const companyId = options.companyId ?? adapted.companyId ?? EXAMPLE_PF_COMPANY_ID;
+  if (companyId !== EXAMPLE_PF_COMPANY_ID) {
+    throw new PfError("E_PF_CLI_ARGS", "seedExamplePfCompany must use the reserved example-pf-company id", {
+      field: "companyId",
+      reason: "invalid_demo_company_id",
+    });
+  }
+  const accountingPorts = options.accountingPorts ?? adapted.accountingPorts;
+  const bookId = options.bookId ?? adapted.bookId ?? PELICAN_BOOK_ID;
+  const outcome = await withDeterministicIds(() =>
+    adapted.driver.withTransaction(async (tx) =>
+      seedInsideTransaction(tx, {
+        ...options,
+        companyId,
+        companyName: options.companyName ?? EXAMPLE_PF_COMPANY_NAME,
+        bookId,
+        ...(accountingPorts !== undefined ? { accountingPorts } : {}),
+      }),
+    ),
   );
   return {
     ...outcome.summary,

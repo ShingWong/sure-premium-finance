@@ -23,7 +23,7 @@ Public routes are protected by the shared host SQL middleware: strict manifest r
 
 ```text
 packages/model/
-  src/tables.ts        15 pf_* TableSpec definitions (canonical source)
+  src/tables.ts        18 pf_* TableSpec definitions (canonical source)
   src/ddl.ts           SQLite/Turso/PostgreSQL renderer and applyPfSchema
   src/errors.ts        stable E_PF_* catalog + PfError
   src/manifest-meta.ts PF_MANIFEST_SKELETON, PF_RBAC, PF_ROUTES, PF_REPORTS

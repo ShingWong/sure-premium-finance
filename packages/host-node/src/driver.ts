@@ -30,7 +30,75 @@ export function isTransactionScoped(tx: unknown): tx is PfStoreTransaction {
   return typeof tx === "object" && tx !== null && TRANSACTION_SCOPED.has(tx as object);
 }
 
-function rewritePostgresPlaceholders(sql: string): string {
+const HOST_RAW_TRANSACTIONS = new WeakMap<object, unknown>();
+
+/** Return the underlying host transaction handle for a wrapped PF transaction. */
+export function rawHostTransaction(tx: unknown): unknown {
+  if (!tx || typeof tx !== "object") return tx;
+  return HOST_RAW_TRANSACTIONS.get(tx as object) ?? tx;
+}
+
+/**
+ * Zero-copy transaction-preserving adapter over a sure-accounting/sure-store
+ * transaction handle. Translates `?` placeholders to `$1, $2, ...` on
+ * PostgreSQL outside quoted SQL literals and normalizes execute result fields
+ * (`affectedRows` / `changes` -> `rowCount`) while keeping the exact same open
+ * transaction handle so guest domain and host GL writes commit/rollback
+ * atomically on SQLite, Turso and PostgreSQL.
+ */
+export function wrapHostTransaction<T extends Record<string, unknown>>(
+  rawTx: T,
+): PfStoreTransaction {
+  if (!rawTx || typeof rawTx !== "object" || typeof (rawTx as any).query !== "function" || typeof (rawTx as any).execute !== "function") {
+    throw new PfError("E_PF_CLI_ARGS", "A transaction-scoped store handle is required", {
+      field: "ctx.tx",
+      reason: "transaction_scope_required",
+    });
+  }
+  if (isTransactionScoped(rawTx)) return rawTx;
+  const bindingName = typeof rawTx.bindingName === "string" ? rawTx.bindingName : "";
+  const rawEngine = typeof rawTx.engineName === "string" ? rawTx.engineName : "";
+  const engine: PfEngineName =
+    bindingName === "pg" || rawEngine === "postgres"
+      ? "postgres"
+      : bindingName.includes("turso") || rawEngine === "turso"
+        ? "turso"
+        : "sqlite";
+  const isPostgres = engine === "postgres";
+  const query = async <R extends Record<string, unknown> = Record<string, unknown>>(
+    sql: string,
+    params: readonly unknown[] = [],
+  ): Promise<R[]> => {
+    const translated = isPostgres ? rewritePostgresPlaceholders(sql) : sql;
+    const rows = await (rawTx as any).query(translated, params);
+    return (Array.isArray(rows) ? rows : []) as R[];
+  };
+  const execute = async (
+    sql: string,
+    params: readonly unknown[] = [],
+  ): Promise<{ readonly rowCount: number }> => {
+    const translated = isPostgres ? rewritePostgresPlaceholders(sql) : sql;
+    const result = await (rawTx as any).execute(translated, params);
+    const rowCount =
+      typeof result?.rowCount === "number"
+        ? result.rowCount
+        : typeof result?.affectedRows === "number"
+          ? result.affectedRows
+          : typeof result?.changes === "number"
+            ? Number(result.changes)
+            : 0;
+    return { rowCount };
+  };
+  const wrapped = markTransactionScope({
+    engineName: engine,
+    query,
+    execute,
+  });
+  HOST_RAW_TRANSACTIONS.set(wrapped as object, rawTx);
+  return wrapped;
+}
+
+export function rewritePostgresPlaceholders(sql: string): string {
   let out = "";
   let index = 1;
   let inQuote = false;

@@ -91,7 +91,7 @@ test("PF_MANIFEST validates, exact RBAC MFA/SoD populated, partial index and por
     const plugin = await import(pathToFileURL(pluginPath).href);
     const validated = plugin.validateVerticalManifest(PF_MANIFEST);
     assert.equal(validated.id, "premium-finance");
-    assert.equal(validated.tables.length, 15);
+    assert.equal(validated.tables.length, 18);
     const compatible = plugin.assertHostCompatibility(validated, {
       hostApiVersion: plugin.HOST_VERTICAL_API_VERSION,
     });

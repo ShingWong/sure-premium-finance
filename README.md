@@ -12,7 +12,7 @@
 
 Stage 0 delivered the repository foundation:
 
-- Cross-engine `pf_*` model of 15 domain tables for SQLite, Turso and PostgreSQL using exact integer rational pairs (`*_num` / `*_denom`, strictly positive denominators; zero `REAL`/`FLOAT` columns).
+- Cross-engine `pf_*` model of 18 domain tables for SQLite, Turso and PostgreSQL using exact integer rational pairs (`*_num` / `*_denom`, strictly positive denominators; zero `REAL`/`FLOAT` columns).
 - Portable DDL renderer and transactional idempotent `applyPfSchema(driver)`.
 - Stable `E_PF_*` error catalog with HTTP statuses and CLI exit codes.
 - Generic vertical manifest metadata skeleton for `premium-finance` with explicit RBAC actions and public/API route declarations.

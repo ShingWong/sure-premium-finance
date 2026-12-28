@@ -32,7 +32,7 @@ test("manifest skeleton structural contract and Track 1 plugin compatibility", a
   assert.equal(PF_MANIFEST_SKELETON.schemaVersion, PF_SCHEMA_VERSION);
   assert.equal(PF_MANIFEST_SKELETON.license, PF_LICENSE);
   assert.equal(PF_MANIFEST_SKELETON.tables, PF_TABLES);
-  assert.equal(PF_MANIFEST_SKELETON.tables.length, 15);
+  assert.equal(PF_MANIFEST_SKELETON.tables.length, 18);
   assert.deepEqual([...PF_MANIFEST_SKELETON.tables.map((table) => table.name)].sort(), [...PF_TABLE_NAMES].sort());
   assert.equal(PF_MANIFEST_SKELETON.rbac, PF_RBAC);
   assert.equal(PF_MANIFEST_SKELETON.routes, PF_ROUTES);
@@ -69,8 +69,19 @@ test("manifest skeleton structural contract and Track 1 plugin compatibility", a
     assert.ok(publicRoutes.includes(required), `missing public route ${required}`);
   }
   assert.ok(PF_REPORTS.length >= 1);
-  assert.ok(PF_MANIFEST_SKELETON.compatibility.requiredCapabilities.includes("ledger.post"));
+  assert.ok(PF_MANIFEST_SKELETON.compatibility.requiredCapabilities.includes("audit.append"));
   assert.ok(PF_MANIFEST_SKELETON.compatibility.requiredCapabilities.includes("documents.render"));
+  assert.ok(PF_MANIFEST_SKELETON.compatibility.requiredCapabilities.includes("vault.seal"));
+  assert.ok(PF_MANIFEST_SKELETON.compatibility.optionalCapabilities.includes("ledger.post"));
+  assert.equal(PF_MANIFEST_SKELETON.uiEntry, "./packages/ui/dist/vertical-ui.js");
+  assert.deepEqual(PF_MANIFEST_SKELETON.migrations, []);
+  assert.deepEqual(PF_MANIFEST_SKELETON.coaTemplates, [
+    { id: "us-premium-finance-gaap", name: "US Premium Finance (GAAP)" },
+  ]);
+  assert.deepEqual(PF_MANIFEST_SKELETON.demoContributor, {
+    id: "premium-finance",
+    reservedCompanyIds: ["example-pf-company"],
+  });
 
   const localRoot = process.env.SURE_ACCOUNTING_LOCAL_PATH;
   if (localRoot) {
@@ -79,7 +90,7 @@ test("manifest skeleton structural contract and Track 1 plugin compatibility", a
     const plugin = await import(pathToFileURL(pluginPath).href);
     const validated = plugin.validateVerticalManifest(PF_MANIFEST_SKELETON);
     assert.equal(validated.id, "premium-finance");
-    assert.equal(validated.tables.length, 15);
+    assert.equal(validated.tables.length, 18);
     const compatible = plugin.assertHostCompatibility(validated, {
       hostApiVersion: plugin.HOST_VERTICAL_API_VERSION,
     });

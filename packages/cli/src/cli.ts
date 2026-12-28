@@ -59,6 +59,7 @@ interface ParsedArgs {
 const VALUE_FLAGS = new Set([
   "db",
   "company",
+  "book",
   "actor",
   "role",
   "agency-scope",
@@ -367,6 +368,57 @@ async function run(args: ParsedArgs): Promise<unknown> {
   if (command === "quote" && subcommand === "calc") {
     const input = collectInput(args);
     return calculateQuote(input as never);
+  }
+  if (command === "reconcile") {
+    const host = await import("@shing.wong/sure-premium-finance-host-node");
+    const driver = await openDriver(args, host);
+    try {
+      return await driver.withTransaction(async (tx: any) => {
+        const requestedCompany = flagString(args, "company");
+        const bookId = flagString(args, "book");
+        let companyIds: string[];
+        if (requestedCompany) {
+          companyIds = [requestedCompany];
+        } else {
+          const rows = (await tx.query(
+            "SELECT DISTINCT company_id FROM pf_contract_accounting_state ORDER BY company_id",
+          )) as Record<string, unknown>[];
+          companyIds = rows.map((row) => String(row.company_id));
+        }
+        const companies = [];
+        for (const companyId of companyIds) {
+          const expectations = await host.computePfControlAccountExpectations(
+            tx,
+            companyId,
+            bookId,
+          );
+          const accounts = Object.fromEntries(
+            Object.entries(expectations).map(([code, value]) => [
+              code,
+              host.formatPfRational(value as never),
+            ]),
+          );
+          const links = (await tx.query(
+            "SELECT COUNT(*) AS n FROM pf_accounting_journal_links WHERE company_id = ?" +
+              (bookId ? " AND book_id = ?" : ""),
+            bookId ? [companyId, bookId] : [companyId],
+          )) as Record<string, unknown>[];
+          companies.push({
+            companyId,
+            ...(bookId ? { bookId } : {}),
+            journalLinks: Number(links[0]?.n ?? 0),
+            accounts,
+            controls: Object.entries(accounts).map(([accountCode, expected]) => ({
+              accountCode,
+              expected,
+            })),
+          });
+        }
+        return { companies };
+      });
+    } finally {
+      await driver.close();
+    }
   }
   const host = await import("@shing.wong/sure-premium-finance-host-node");
   const driver = await openDriver(args, host);

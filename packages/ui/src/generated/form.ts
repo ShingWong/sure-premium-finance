@@ -7191,7 +7191,9 @@ export const GENERATED_FIELDS: FieldSpec[] = [
       "interest.earned",
       "cancellation.refund",
       "payoff.settled",
-      "disbursement.paid"
+      "disbursement.paid",
+      "upfront.collected",
+      "borrower.refund"
     ],
     "required": true,
     "readOnly": false,
@@ -10559,6 +10561,1410 @@ export const GENERATED_FIELDS: FieldSpec[] = [
     },
     "source": {
       "table": "pf_submission_audit_log",
+      "column": "created_at"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_id",
+    "label": "Id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": true,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "id"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_company_id",
+    "label": "Company id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "company_id"
+    }
+  },
+  {
+    "name": "book_id",
+    "label": "Book id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "book_id"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_contract_id",
+    "label": "Contract id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "contract_id"
+    }
+  },
+  {
+    "name": "receivable_num",
+    "label": "Receivable num",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "receivable_num"
+    }
+  },
+  {
+    "name": "receivable_denom",
+    "label": "Receivable denom",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "receivable_denom"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_unearned_interest_num",
+    "label": "Unearned interest num",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "unearned_interest_num"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_unearned_interest_denom",
+    "label": "Unearned interest denom",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "unearned_interest_denom"
+    }
+  },
+  {
+    "name": "late_fees_num",
+    "label": "Late fees num",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "late_fees_num"
+    }
+  },
+  {
+    "name": "late_fees_denom",
+    "label": "Late fees denom",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "late_fees_denom"
+    }
+  },
+  {
+    "name": "upfront_receivable_num",
+    "label": "Upfront receivable num",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "upfront_receivable_num"
+    }
+  },
+  {
+    "name": "upfront_receivable_denom",
+    "label": "Upfront receivable denom",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "upfront_receivable_denom"
+    }
+  },
+  {
+    "name": "upfront_collected_num",
+    "label": "Upfront collected num",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "upfront_collected_num"
+    }
+  },
+  {
+    "name": "upfront_collected_denom",
+    "label": "Upfront collected denom",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "upfront_collected_denom"
+    }
+  },
+  {
+    "name": "carrier_payable_num",
+    "label": "Carrier payable num",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "carrier_payable_num"
+    }
+  },
+  {
+    "name": "carrier_payable_denom",
+    "label": "Carrier payable denom",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "carrier_payable_denom"
+    }
+  },
+  {
+    "name": "credit_payable_num",
+    "label": "Credit payable num",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "money-minor",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": "^-?\\d{1,19}$",
+      "minLength": null,
+      "maxLength": 20
+    },
+    "sanitize": [
+      "trim",
+      "stripControl",
+      "normalize(NFKC)",
+      "slice(0, 20)"
+    ],
+    "help": "Amount in minor units (for example cents); signs are allowed",
+    "hints": {
+      "placeholder": "0",
+      "help": "Amount in minor units (for example cents); signs are allowed",
+      "error": {
+        "format": "Must be a signed integer amount in minor units",
+        "required": "Amount is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "credit_payable_num"
+    }
+  },
+  {
+    "name": "credit_payable_denom",
+    "label": "Credit payable denom",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "money-minor",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": "^-?\\d{1,19}$",
+      "minLength": null,
+      "maxLength": 20
+    },
+    "sanitize": [
+      "trim",
+      "stripControl",
+      "normalize(NFKC)",
+      "slice(0, 20)"
+    ],
+    "help": "Amount in minor units (for example cents); signs are allowed",
+    "hints": {
+      "placeholder": "0",
+      "help": "Amount in minor units (for example cents); signs are allowed",
+      "error": {
+        "format": "Must be a signed integer amount in minor units",
+        "required": "Amount is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "credit_payable_denom"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_version",
+    "label": "Version",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "version"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_created_at",
+    "label": "Created at",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "created_at"
+    }
+  },
+  {
+    "name": "pf_contract_accounting_state_updated_at",
+    "label": "Updated at",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_accounting_state",
+      "column": "updated_at"
+    }
+  },
+  {
+    "name": "pf_contract_outbox_counters_id",
+    "label": "Id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": true,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_outbox_counters",
+      "column": "id"
+    }
+  },
+  {
+    "name": "pf_contract_outbox_counters_company_id",
+    "label": "Company id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_outbox_counters",
+      "column": "company_id"
+    }
+  },
+  {
+    "name": "pf_contract_outbox_counters_book_id",
+    "label": "Book id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_outbox_counters",
+      "column": "book_id"
+    }
+  },
+  {
+    "name": "pf_contract_outbox_counters_contract_id",
+    "label": "Contract id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_outbox_counters",
+      "column": "contract_id"
+    }
+  },
+  {
+    "name": "last_seq",
+    "label": "Last seq",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_outbox_counters",
+      "column": "last_seq"
+    }
+  },
+  {
+    "name": "pf_contract_outbox_counters_updated_at",
+    "label": "Updated at",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_contract_outbox_counters",
+      "column": "updated_at"
+    }
+  },
+  {
+    "name": "pf_accounting_journal_links_id",
+    "label": "Id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": true,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "id"
+    }
+  },
+  {
+    "name": "pf_accounting_journal_links_company_id",
+    "label": "Company id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "company_id"
+    }
+  },
+  {
+    "name": "pf_accounting_journal_links_book_id",
+    "label": "Book id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "book_id"
+    }
+  },
+  {
+    "name": "vertical_id",
+    "label": "Vertical id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "vertical_id"
+    }
+  },
+  {
+    "name": "pf_accounting_journal_links_source_event_id",
+    "label": "Source event id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "source_event_id"
+    }
+  },
+  {
+    "name": "pf_accounting_journal_links_idempotency_key",
+    "label": "Idempotency key",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "idempotency_key"
+    }
+  },
+  {
+    "name": "payload_sha256",
+    "label": "Payload sha256",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "payload_sha256"
+    }
+  },
+  {
+    "name": "pf_accounting_journal_links_contract_id",
+    "label": "Contract id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "contract_id"
+    }
+  },
+  {
+    "name": "contract_seq",
+    "label": "Contract seq",
+    "group": null,
+    "control": "text",
+    "inputType": "number",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "contract_seq"
+    }
+  },
+  {
+    "name": "transaction_id",
+    "label": "Transaction id",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": false,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
+      "column": "transaction_id"
+    }
+  },
+  {
+    "name": "pf_accounting_journal_links_created_at",
+    "label": "Created at",
+    "group": null,
+    "control": "text",
+    "inputType": "text",
+    "type": "text",
+    "required": true,
+    "readOnly": false,
+    "secret": false,
+    "json": false,
+    "validation": {
+      "regex": null,
+      "minLength": null,
+      "maxLength": null
+    },
+    "sanitize": [
+      "trim",
+      "collapseWhitespace",
+      "normalize(NFKC)",
+      "stripControl",
+      "slice(0, maxLength)"
+    ],
+    "help": "",
+    "hints": {
+      "placeholder": "Enter text...",
+      "help": "",
+      "error": {
+        "format": "",
+        "required": "This field is required"
+      }
+    },
+    "source": {
+      "table": "pf_accounting_journal_links",
       "column": "created_at"
     }
   }

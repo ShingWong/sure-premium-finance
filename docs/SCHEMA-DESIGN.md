@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial -->
 # Schema Design — `pf_*` Cross-Engine Model
 
-All 15 domain tables use the `pf_` prefix, `company_id` tenant scoping, exact integer rational pairs for every monetary and rate value (`*_num` / `*_denom`, `CHECK (*_denom > 0)`), enum `CHECK` constraints and no `REAL`/`FLOAT` columns. Mutable aggregate tables carry optimistic `version` columns where required.
+All 18 domain tables use the `pf_` prefix, `company_id` tenant scoping, exact integer rational pairs for every monetary and rate value (`*_num` / `*_denom`, `CHECK (*_denom > 0)`), enum `CHECK` constraints and no `REAL`/`FLOAT` columns. Mutable aggregate tables carry optimistic `version` columns where required.
 
 ## Tables
 
@@ -20,6 +20,9 @@ All 15 domain tables use the `pf_` prefix, `company_id` tenant scoping, exact in
 13. **`pf_notices`** — rendered notice snapshots for agreements, acceptance, coupon sheets, cancellation and reinstatement notices.
 14. **`pf_contact_inquiries`** — encrypted contact form inquiries with PII key id, retention expiry and status.
 15. **`pf_submission_audit_log`** — PII-redacted public submission audit entries with hashed client IP and summary JSON.
+16. **`pf_contract_accounting_state`** — persisted per-contract PF subledger control balances (`1200`/`1210`/`1220`/`1230`/`2100`/`2200`) used for authoritative cancellation and reconciliation.
+17. **`pf_contract_outbox_counters`** — atomic per-contract sequence counter (`company_id`, `book_id`, `contract_id`).
+18. **`pf_accounting_journal_links`** — journal linkage with unique per-contract sequence (`UNIQUE (company_id, book_id, contract_id, contract_seq)`) and source-event/idempotency mapping.
 
 ## Constraints and Indexes
 

@@ -856,6 +856,7 @@ async function handlePublicPay(req: IncomingMessage, res: ServerResponse, state:
     }
     const ctx = createPfExecutionContext(tx, {
       companyId: PELICAN_COMPANY_ID,
+      bookId: PELICAN_BOOK_ID,
       actorId: null,
       actorRoles: [],
       operationId: `public-pay:${nonce.slice(0, 8)}`,
@@ -924,6 +925,7 @@ async function handlePublicContact(req: IncomingMessage, res: ServerResponse, st
     await consumeNonce(tx, nonce, nowIso);
     const ctx = createPfExecutionContext(tx, {
       companyId: PELICAN_COMPANY_ID,
+      bookId: PELICAN_BOOK_ID,
       actorId: null,
       actorRoles: [],
       operationId: `public-contact:${nonce.slice(0, 8)}`,
@@ -987,6 +989,7 @@ async function handleAuthenticatedApi(
   const result = await withTransactionRetry(state.driver, async (tx) => {
     const ctx = createPfExecutionContext(tx, {
       companyId: PELICAN_COMPANY_ID,
+      bookId: PELICAN_BOOK_ID,
       actorId: session.email,
       actorRoles: session.roles,
       ...(session.scoped ? { agencyScopes: session.agencyScopes } : {}),

@@ -58,7 +58,7 @@ test("CLI --agent JSON envelope, human output and exact PfError exit codes", () 
   const schemaParsed = JSON.parse(schemaAgent.stdout);
   assert.equal(schemaParsed.ok, true);
   assert.equal(schemaParsed.data.schemaVersion, 1);
-  assert.equal(schemaParsed.data.tables.length, 15);
+  assert.equal(schemaParsed.data.tables.length, 18);
 
   const quoteAgent = runCli(["--agent", "quote", "calc", "--input", QUOTE_INPUT]);
   assert.equal(quoteAgent.status, 0);

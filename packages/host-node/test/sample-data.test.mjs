@@ -93,7 +93,7 @@ for (const engine of ENGINES) {
         ["demo_marker", "sure-pf-demo-v1"],
       ]);
 
-      // Interrupted seed rolls back to zero domain rows across all 15 pf_* tables.
+      // Interrupted seed rolls back to zero domain rows across all pf_* tables.
       const failing = countingDriver(driver, (sql) => /INSERT INTO pf_contact_inquiries/i.test(sql));
       await assert.rejects(
         () => seedPelicanSampleData(failing, { vault }),
