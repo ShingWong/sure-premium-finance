@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial -->
 # Project Sure — `sure-premium-finance`
 
-**Status:** Track 2 / Stage 2 — statutory rules, certified APR, versioned notices/reports, transactional servicing host and dual-mode CLI for the clean-room, dual-licensed premium finance vertical.
+**Status:** Track 2 / Stage 3 — UI workbench, `pf_agent` portal shell, public pages, deterministic 28-contract sample database and Playwright E2E on top of the statutory rules, certified APR, versioned notices/reports, servicing host and dual-mode CLI for the clean-room, dual-licensed premium finance vertical.
 
 `sure-premium-finance` is an insurance premium finance vertical built as a clean-room Sure modular vertical. It is designed to run in either host mode:
 
@@ -24,6 +24,13 @@ Stage 2 adds the servicing host, statutory document/report package and dual-mode
 - `packages/host-node` (`@shing.wong/sure-premium-finance-host-node`): transaction-scoped SQLite/Turso/PostgreSQL driver, servicing store and reconciled payment allocation/payoffs, carrier disbursements, `v2` AES-256-GCM PII vault with rotation/retirement, paired PAN guard, ACH authorization, retention redaction, full `SureVerticalManifest` routes and checked capability ports.
 - `packages/cli` (`@shing.wong/sure-premium-finance-cli`): `pf` binary with strict `--agent` JSON envelope, human mode, exit codes, `--license`, and report/notice/PII/retention commands.
 - Security and CLI references: [docs/ACH-SECURITY.md](docs/ACH-SECURITY.md), [docs/CLI.md](docs/CLI.md).
+
+Stage 3 adds the UI and demo verification layer:
+
+- `packages/ui` (`@shing.wong/sure-premium-finance-ui`): `sure-factor`-generated form/data-table components, all 7 `sure-ui` themes, 4 presentation skins, zero-hydration ESM bundles, 8-screen internal workbench, focused `pf_agent` portal shell, unauthenticated public pay/contact/legal/license pages, Mode-A `VerticalUiModule` contract, and a fail-closed preview/demo HTTP server with strict CSP, CSRF/Origin checks, MFA step-up, atomic public nonces and rate limits.
+- `packages/host-node` sample data: deterministic clean-room 28-contract `Pelican Premium Finance LLC (Demo)` dataset across LA/MS/TX/FL and 2026/2027, all lifecycle states, all 6 notice types, carrier disbursements, ACH authorizations, payment notices and contact inquiries, seeded transactionally through real Stage 1/2 domain functions.
+- `packages/cli`: `sure-pf demo seed --db <path> [--force]` with non-demo protection and deterministic `--agent` summary.
+- `docs/UI-ARCHITECTURE.md` — architecture, security boundaries, sample database and E2E coverage.
 
 Stage 1 adds the pure calculation package `@shing.wong/sure-premium-finance-rules`:
 
@@ -48,11 +55,19 @@ packages/documents/    @shing.wong/sure-premium-finance-documents
 packages/host-node/    @shing.wong/sure-premium-finance-host-node
   src/driver.ts        SQLite/Turso/PostgreSQL transaction-scoped driver
   src/store-*.ts       reference data, contracts, payments, PII/ACH/notices
+  src/sample-data.ts   deterministic 28-contract Pelican demo dataset
   src/pii-vault.ts     v2 AES-256-GCM PII sealing and key rotation
   src/pan-guard.ts     paired field + Luhn/IIN PAN guard and ABA validator
   src/routes.ts        full authenticated/public route tables + disable blockers
 packages/cli/          @shing.wong/sure-premium-finance-cli
-  src/cli.ts           pf agent/human CLI
+  src/cli.ts           pf agent/human CLI + demo seed
+packages/ui/           @shing.wong/sure-premium-finance-ui
+  scripts/build.mjs    sure-factor generation, themes, skins, esbuild bundles
+  src/app.ts           internal workbench + portal shell browser entry
+  src/public.ts        unauthenticated public pages entry
+  src/screens.ts       internal/portal screens
+  src/vertical-ui.ts   Mode-A VerticalUiModule contract
+  src/preview-server.ts standalone demo HTTP server
 packages/rules/        @shing.wong/sure-premium-finance-rules
   src/rational.ts      canonical exact-rational BigInt arithmetic
   src/validation.ts    bounded input-domain and money-cent validators
@@ -74,15 +89,16 @@ npm ci --no-audit --no-fund
 npm run build
 npm run check:no-float
 npm test
+npm run test:e2e
 npm run verify:docs
 npm run security:check
 ```
 
-CI runs the same gates on Node 22 with PostgreSQL 16, plus the pinned `sure-ci-gate` security workflow with full history scanning.
+CI runs the same gates on Node 22 with PostgreSQL 16, installs Playwright Chromium for `npm run test:e2e`, and also runs the pinned `sure-ci-gate` security workflow with full history scanning.
 
 ## Licensing
 
-Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md), [docs/ACH-SECURITY.md](docs/ACH-SECURITY.md), [docs/CLI.md](docs/CLI.md), and [docs/ERRORS.md](docs/ERRORS.md).
+Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md), [docs/ACH-SECURITY.md](docs/ACH-SECURITY.md), [docs/CLI.md](docs/CLI.md), [docs/UI-ARCHITECTURE.md](docs/UI-ARCHITECTURE.md), and [docs/ERRORS.md](docs/ERRORS.md).
 
 ## Clean-Room Security Posture
 

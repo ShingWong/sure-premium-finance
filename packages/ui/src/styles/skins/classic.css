@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial */
+:root[data-skin="classic"] {
+  --pf-radius: 10px;
+  --pf-density: 1;
+  --pf-max-width: 1400px;
+  --pf-skin-name: "classic";
+}

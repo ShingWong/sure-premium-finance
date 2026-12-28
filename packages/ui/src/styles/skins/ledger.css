@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial */
+:root[data-skin="ledger"] {
+  --pf-radius: 2px;
+  --pf-density: 0.9;
+  --pf-max-width: 1360px;
+  --pf-skin-name: "ledger";
+  --pf-font: var(--font-mono, ui-monospace, monospace);
+}
+:root[data-skin="ledger"] .pf-card, :root[data-skin="ledger"] .pf-panel { border-width: 2px; }

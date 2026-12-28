@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial */
+:root[data-skin="executive"] {
+  --pf-radius: 16px;
+  --pf-density: 1.12;
+  --pf-max-width: 1500px;
+  --pf-skin-name: "executive";
+}
+:root[data-skin="executive"] .pf-shell-header { border-bottom-width: 2px; }
+:root[data-skin="executive"] .pf-kpi { border-left: 4px solid var(--accent, #315a9e); }

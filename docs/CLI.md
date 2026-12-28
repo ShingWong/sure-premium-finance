@@ -142,3 +142,12 @@ notice for Sure SDK components, and the Corresponding Source URL.
 - Error messages and agent envelopes omit raw PII and card values.
 - Benchmark numbers (`--agent` CLI startup/invocation on SQLite) are report-only
   in CI and documented in the Stage 2 Completion Report.
+
+
+## Demo Seed
+
+```bash
+sure-pf --agent demo seed --db /path/outside/repo/demo.db [--force]
+```
+
+Seeds the deterministic 28-contract Pelican Premium Finance LLC (Demo) dataset into a SQLite database outside the repository working tree. Repeating without `--force` returns `409 E_PF_CONFLICT` (`demo_already_seeded`). `--force` is permitted only when all existing `pf_*` rows belong to `demo-pelican-pf`; any non-demo company row returns `409 E_PF_CONFLICT` (`non_demo_data_present`) and is never deleted.

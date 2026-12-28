@@ -518,7 +518,8 @@ export async function listContactInquiries(
 ): Promise<Record<string, unknown>[]> {
   assertPfExecutionContext(ctx);
   assertAuthorized(ctx, "premium-finance:report:read");
-  if ((ctx.actorRoles ?? []).includes("pf_agent")) {
+  const roles = ctx.actorRoles ?? [];
+  if (roles.length > 0 && roles.every((role) => role === "pf_agent")) {
     throw new PfError("E_PF_AUTH_DENIED", "Contact inquiries are internal only", {
       reason: "portal_report_forbidden",
     });
@@ -993,9 +994,13 @@ export async function listPaymentNotices(
   assertPfExecutionContext(ctx);
   assertAuthorized(ctx, "premium-finance:payment:read");
   const rows = await ctx.tx.query(
-    `SELECT n.*, c.agency_id AS contract_agency_id
+    `SELECT n.*, c.agency_id AS contract_agency_id,
+            a.consent_version AS ach_consent_version,
+            a.consent_text_sha256 AS ach_consent_text_sha256,
+            a.authorized_at AS ach_authorized_at
      FROM pf_payment_notices n
      LEFT JOIN pf_contracts c ON c.id = n.contract_id AND c.company_id = n.company_id
+     LEFT JOIN pf_ach_authorizations a ON a.id = n.ach_authorization_id AND a.company_id = n.company_id
      WHERE n.company_id = ?
      ORDER BY n.created_at DESC, n.id`,
     [ctx.companyId],
@@ -1012,7 +1017,21 @@ export async function listPaymentNotices(
     .filter((row) => !requestedAgency || str(row.contract_agency_id) === String(requestedAgency))
     .filter((row) => !filters.contractId || str(row.contract_id) === String(filters.contractId))
     .filter((row) => !filters.status || str(row.status) === String(filters.status))
-    .map(mapPaymentNoticeRow);
+    .map((row) => ({
+      ...mapPaymentNoticeRow(row),
+      consentVersion:
+        row.ach_consent_version === null || row.ach_consent_version === undefined
+          ? null
+          : str(row.ach_consent_version),
+      consentTextSha256:
+        row.ach_consent_text_sha256 === null || row.ach_consent_text_sha256 === undefined
+          ? null
+          : str(row.ach_consent_text_sha256),
+      authorizedAt:
+        row.ach_authorized_at === null || row.ach_authorized_at === undefined
+          ? null
+          : str(row.ach_authorized_at),
+    }));
 }
 
 export async function applyPaymentNotice(

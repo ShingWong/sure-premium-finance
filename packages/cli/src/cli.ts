@@ -3,6 +3,8 @@
 // Project Sure — dual-mode premium finance CLI (--agent JSON envelope + human).
 
 import { readFileSync } from "node:fs";
+import { resolve, relative, isAbsolute, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   calculateQuote,
   parseDecimalToRational,
@@ -102,7 +104,7 @@ const VALUE_FLAGS = new Set([
   "pg-url",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help"]);
+const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help", "force"]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const flags = new Map<string, string | boolean>();
@@ -321,6 +323,42 @@ async function run(args: ParsedArgs): Promise<unknown> {
     try {
       const result = await applyPfSchema(driver);
       return { schemaVersion: result.schemaVersion, tables: result.tables, engine: result.engine, statements: result.statements.length };
+    } finally {
+      await driver.close();
+    }
+  }
+  if (command === "demo" && subcommand === "seed") {
+    const dbPath = flagString(args, "db");
+    if (!dbPath) {
+      throw new CliError("E_PF_CLI_ARGS", "demo seed requires --db <path>", {
+        field: "db",
+        reason: "missing_demo_db_path",
+      });
+    }
+    const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+    const resolvedDb = resolve(dbPath);
+    const rel = relative(repoRoot, resolvedDb);
+    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+      throw new CliError("E_PF_CLI_ARGS", "Demo seed databases must be stored outside the repository", {
+        field: "db",
+        reason: "demo_db_inside_repository",
+      });
+    }
+    if (resolvedDb === repoRoot || resolvedDb.startsWith(`${repoRoot}${sep}`)) {
+      throw new CliError("E_PF_CLI_ARGS", "Demo seed databases must be stored outside the repository", {
+        field: "db",
+        reason: "demo_db_inside_repository",
+      });
+    }
+    const { applyPfSchema } = await import("@shing.wong/sure-premium-finance-model");
+    const host = await import("@shing.wong/sure-premium-finance-host-node");
+    const driver = await host.createSqlitePfStoreDriver(dbPath);
+    try {
+      await applyPfSchema(driver);
+      const summary = await host.seedPelicanSampleData(driver, {
+        ...(flagBool(args, "force") ? { force: true } : {}),
+      });
+      return summary;
     } finally {
       await driver.close();
     }

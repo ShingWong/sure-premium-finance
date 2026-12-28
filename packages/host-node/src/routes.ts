@@ -83,6 +83,10 @@ type Handler = ((req: any, ports?: any) => Promise<any>) & {
   requireMfa?: boolean;
 };
 
+function isPortalOnlyRoles(roles: readonly string[]): boolean {
+  return roles.length > 0 && roles.every((role) => role === "pf_agent");
+}
+
 function routeCtx(req: any, ports: any): PfExecutionContext {
   const exec = req.executionContext;
   if (exec && exec.tx && exec.companyId) return exec as PfExecutionContext;
@@ -103,7 +107,7 @@ function routeCtx(req: any, ports: any): PfExecutionContext {
       ? new Date().toISOString()
       : null);
   let agencyScopes = req.agencyScopes ?? req.session?.agencyScopes ?? req.scopes?.agencyScopes;
-  if (agencyScopes === undefined && roles.includes("pf_agent")) agencyScopes = [];
+  if (agencyScopes === undefined && isPortalOnlyRoles(roles)) agencyScopes = [];
   const ctx: PfExecutionContext = {
     tx,
     engine: tx.engineName,
@@ -212,7 +216,7 @@ async function reportDataForRoute(
   query: Record<string, any>,
   roles: readonly string[],
 ): Promise<Record<string, unknown>> {
-  const isPortal = roles.includes("pf_agent");
+  const isPortal = isPortalOnlyRoles(roles);
   if (isPortal && reportType === "premium-finance:disbursements") {
     throw new PfError("E_PF_AUTH_DENIED", "Disbursements report is internal only", {
       reason: "portal_report_forbidden",
@@ -549,7 +553,8 @@ export function createRoutes(ports: any = {}): Record<string, Handler> {
   });
 
   add("GET /contact-inquiries", "premium-finance:report:read", async ({ ctx }) => {
-    if ((ctx.actorRoles ?? []).includes("pf_agent")) {
+    const routeRoles = ctx.actorRoles ?? [];
+    if (isPortalOnlyRoles(routeRoles)) {
       throw new PfError("E_PF_AUTH_DENIED", "Contact inquiries are internal only", {
         reason: "portal_report_forbidden",
       });

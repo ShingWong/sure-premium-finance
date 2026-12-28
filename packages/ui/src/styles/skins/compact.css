@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial */
+:root[data-skin="compact"] {
+  --pf-radius: 5px;
+  --pf-density: 0.76;
+  --pf-max-width: 1480px;
+  --pf-skin-name: "compact";
+}
+:root[data-skin="compact"] th, :root[data-skin="compact"] td { padding: 0.34rem 0.45rem; }

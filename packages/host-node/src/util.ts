@@ -2,6 +2,7 @@
 // Project Sure — host-node shared helpers for SQL, exact rationals, idempotency and auth.
 
 import { createHash, randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { PfError } from "@shing.wong/sure-premium-finance-model";
 import type { PfRbacPolicy } from "@shing.wong/sure-premium-finance-model";
 import {
@@ -50,7 +51,24 @@ export function scopeDenied(message: string, details?: Record<string, unknown>):
   throw new PfError("E_PF_SCOPE_DENIED", message, details);
 }
 
+interface DeterministicIdState {
+  readonly counters: Map<string, number>;
+}
+
+const deterministicIds = new AsyncLocalStorage<DeterministicIdState>();
+
+export async function withDeterministicIds<T>(fn: () => Promise<T> | T): Promise<T> {
+  const state: DeterministicIdState = { counters: new Map() };
+  return deterministicIds.run(state, fn);
+}
+
 export function newId(prefix: string): string {
+  const state = deterministicIds.getStore();
+  if (state) {
+    const next = (state.counters.get(prefix) ?? 0) + 1;
+    state.counters.set(prefix, next);
+    return `${prefix}_${next.toString(16).padStart(8, "0")}`;
+  }
   return `${prefix}_${randomUUID().replaceAll("-", "")}`;
 }
 
@@ -206,10 +224,15 @@ export function asRational(value: unknown, field: string): Rational {
       (typeof record.num === "bigint" || typeof record.num === "string") &&
       (typeof record.denom === "bigint" || typeof record.denom === "string")
     ) {
-      const raw = {
-        num: typeof record.num === "bigint" ? record.num : BigInt(String(record.num)),
-        denom: typeof record.denom === "bigint" ? record.denom : BigInt(String(record.denom)),
-      };
+      let raw: { num: bigint; denom: bigint };
+      try {
+        raw = {
+          num: typeof record.num === "bigint" ? record.num : BigInt(String(record.num)),
+          denom: typeof record.denom === "bigint" ? record.denom : BigInt(String(record.denom)),
+        };
+      } catch {
+        argError("Expected exact Rational value", { field, reason: "invalid_rational" });
+      }
       assertBoundedRational(raw, field);
       return normalizeRational(raw);
     }

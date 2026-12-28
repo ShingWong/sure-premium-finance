@@ -11,3 +11,4 @@ export * from "./store-servicing.js";
 export * from "./store-privacy.js";
 export * from "./routes.js";
 export * from "./manifest.js";
+export * from "./sample-data.js";

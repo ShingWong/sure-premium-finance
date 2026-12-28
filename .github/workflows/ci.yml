@@ -43,5 +43,7 @@ jobs:
       - run: npm run build
       - run: npm run check:no-float
       - run: npm test
+      - run: npx playwright-core install chromium --with-deps
+      - run: npm run test:e2e
       - run: npm run verify:docs
       - run: npm run security:check
