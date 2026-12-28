@@ -1,0 +1,17 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "allow": [
+    {
+      "file": "packages/host-node/test/stage4-mode-a.test.mjs",
+      "label": "Hardcoded password",
+      "match": "StrongPass1A",
+      "reason": "Synthetic isolated Stage 4 test-fixture password; not a production credential."
+    },
+    {
+      "file": "packages/host-node/test/stage4-mode-b.test.mjs",
+      "label": "Hardcoded password",
+      "match": "StrongPass1A",
+      "reason": "Synthetic isolated Stage 4 test-fixture password; not a production credential."
+    }
+  ]
+}
