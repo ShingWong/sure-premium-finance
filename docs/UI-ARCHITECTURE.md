@@ -53,7 +53,7 @@ Mixed-role sessions (for example `pf_underwriter` + `pf_agent`) are not portal-o
 - **ACH trust boundary:** public payment submissions create pending `received` payment notices only. No bank debit is initiated and no payment is posted until an internal `pf_servicer`/`pf_admin` explicitly applies the notice.
 - **Banking data:** routing/account numbers are encrypted through the `v2` PII vault before persistence, never logged, never placed in URLs/storage, cleared from the form after submission and omitted from receipts. Credit/debit card numbers are rejected by client and server PAN/Luhn/IIN guards; card fields are prohibited.
 - **Consent:** ACH notice consent records the explicit authorization text, version `1.0` and server UTC timestamp on the ACH authorization record.
-- **Anti-spam:** server-issued single-use nonces (`pf_public_nonces`), visually hidden `_hp` honeypot, JSON content-type allowlist, 16 KiB body cap and transactional rate limits (`pf_public_rate_limits`) return `400`, `409`, `413`, `415` or `429` with `Retry-After` as appropriate.
+- **Anti-spam:** server-issued single-use nonces (`pf_public_nonces`), visually hidden `_hp` honeypot, JSON content-type allowlist, 16 KiB body cap and transactional rate limits (`pf_public_rate_limits`) return `400`, `409`, `413`, `415` or `429` with `Retry-After` as appropriate. Rate-limit increments use an atomic conditional `UPDATE ... SET count = count + 1 WHERE bucket_key = ? AND expires_at_ms > ? AND count < ?`, with bounded transactional retries for concurrent window creation/reset so parallel valid requests cannot cause 500s.
 - **Legal pages:** company name and support email come only from server configuration; spoofed query parameters are ignored.
 
 ## Preview / Demo Server
@@ -61,23 +61,25 @@ Mixed-role sessions (for example `pf_underwriter` + `pf_agent`) are not portal-o
 `startPreviewServer(options)` is the Stage 3 standalone demo server:
 
 - `demoMode: true` is required; startup fails closed on `NODE_ENV=production`, production credential env vars, non-loopback binds without `allowNonLoopback: true`, or any database row whose `company_id` is not `demo-pelican-pf`.
+- Demo identity uses the portable demo-only `pf_demo_metadata` table (`key TEXT PRIMARY KEY, value TEXT NOT NULL`, outside `PF_TABLES`) containing `demo_marker = sure-pf-demo-v1` and `company_id = demo-pelican-pf`. External drivers/database URLs must already carry this marker or start with `initDemo: true` on an empty DB; unmarked DBs fail with `409 E_PF_CONFLICT` (`demo_marker_missing`). Self-created ephemeral temp DBs initialize the marker automatically.
 - Uses a runtime-only `PfPiiVault` (`k1` + `k2` for rotation E2E) and six runtime-generated scrypt-hashed demo passwords returned only to the caller (printed once to stdout only when launched directly).
 - Strict HTML CSP, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
-- `HttpOnly; SameSite=Lax; Path=/` session cookie, with `Secure` automatically added for HTTPS / `X-Forwarded-Proto: https`.
+- `HttpOnly; SameSite=Lax; Path=/` session cookie, with `Secure` added only for a real TLS socket (`req.socket.encrypted`) or, when `trustProxy: true` is explicitly configured, `X-Forwarded-Proto: https`. Untrusted forwarded-proto headers are ignored by default.
 - CSRF token validation and Origin checks on authenticated non-GET requests; time-bounded MFA step-up with `POST /api/auth/mfa/verify`; the client retries the pending mutation with the exact same `Idempotency-Key`.
 - Raw notice/report HTML previews run through full route authorization before being served as `text/html` with `default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; sandbox` and are embedded only via `<iframe sandbox="">`.
 - CSV report downloads are authenticated and returned as `text/csv`.
 
 ## Deterministic 28-Contract Demo Data
 
-`packages/host-node/src/sample-data.ts` exports `seedPelicanSampleData(driver, options)` and `packages/cli` exposes `sure-pf demo seed --db <path> [--force]`.
+`packages/host-node/src/sample-data.ts` exports `seedPelicanSampleData(driver, options)` and `packages/cli` exposes `sure-pf demo seed --db <path> [--init-demo] [--force]`.
 
 - Clean-room fictional company `Pelican Premium Finance LLC (Demo)` (`demo-pelican-pf`), 4 agencies, 5 carriers, 28 borrowers and 28 contracts: LA 10, MS 6, TX 6, FL 6 across 2026 and 2027.
+- Explicit demo marker: `initializeDemoDatabase(driver)` validates zero non-demo rows and writes `pf_demo_metadata` (`demo_marker = sure-pf-demo-v1`, `company_id = demo-pelican-pf`). `seedPelicanSampleData` fails closed with `409 E_PF_CONFLICT` (`demo_marker_missing`) unless the marker is present, or `initDemo: true` is explicitly passed on an empty DB.
 - Lifecycle coverage: `draft` 2, `pending_funding` 3, `active` 14 (10 current + 4 partial installment payments), `delinquent` 3, `notice_of_intent` 2 (issued intent-to-cancel notices), `cancelled` 2 (issued cancellation notice + statutory refund), `paid_off` 2.
 - Operational records include all 6 statutory notice types, 25 carrier disbursements in `pending`/`approved`/`paid` states, 3 ACH authorizations (active/revoked), 3 payment notices (`received`/`applied`/`rejected`) and 2 encrypted contact inquiries.
 - All contracts are created through the real Stage 1/2 domain functions with deterministic IDs, dates and exact amounts. Seeding runs in one transaction with a post-seed completeness/reconciliation pass; failure rolls back cleanly.
 - Repeating a seed without `force` fails with `409 E_PF_CONFLICT` (`demo_already_seeded`); `ifAlreadySeeded: "verify"` verifies idempotently. `force: true` is allowed only when every `pf_*` row belongs to `demo-pelican-pf`; any other company row fails closed with `non_demo_data_present` and is never deleted.
-- CLI seeding refuses database paths inside the git repository and returns a deterministic JSON summary in `--agent` mode.
+- CLI seeding refuses database paths inside the git repository and requires `--init-demo` to mark an empty DB before first seed; it returns a deterministic JSON summary in `--agent` mode.
 
 ## End-to-End Verification
 

@@ -8,6 +8,7 @@ import {
   createAgency,
   listContactInquiries,
   seedPelicanSampleData,
+  initializeDemoDatabase,
   asRational,
   markTransactionScope,
 } from "../dist/index.js";
@@ -67,7 +68,32 @@ for (const engine of ENGINES) {
         primaryKeyId: "k1",
       });
 
-      // Interrupted seed rolls back to zero rows across all tables.
+      // Unmarked empty DB fails closed for both normal seed and force seed.
+      await assertPfError(
+        () => seedPelicanSampleData(driver, { vault }),
+        "E_PF_CONFLICT",
+        "demo_marker_missing",
+      );
+      await assertPfError(
+        () => seedPelicanSampleData(driver, { vault, force: true }),
+        "E_PF_CONFLICT",
+        "demo_marker_missing",
+      );
+
+      // Explicit initializer marks an empty DB with the portable metadata rows.
+      const initialized = await initializeDemoDatabase(driver);
+      assert.deepEqual(initialized, {
+        initialized: true,
+        companyId: "demo-pelican-pf",
+        demoMarker: "sure-pf-demo-v1",
+      });
+      const markerRows = await driver.query("SELECT key, value FROM pf_demo_metadata ORDER BY key");
+      assert.deepEqual(markerRows.map((row) => [row.key, row.value]), [
+        ["company_id", "demo-pelican-pf"],
+        ["demo_marker", "sure-pf-demo-v1"],
+      ]);
+
+      // Interrupted seed rolls back to zero domain rows across all 15 pf_* tables.
       const failing = countingDriver(driver, (sql) => /INSERT INTO pf_contact_inquiries/i.test(sql));
       await assert.rejects(
         () => seedPelicanSampleData(failing, { vault }),
@@ -147,6 +173,11 @@ for (const engine of ENGINES) {
         "E_PF_CONFLICT",
         "non_demo_data_present",
       );
+      await assertPfError(
+        () => initializeDemoDatabase(driver),
+        "E_PF_CONFLICT",
+        "non_demo_data_present",
+      );
       const otherRows = await driver.query("SELECT COUNT(*) AS n FROM pf_agencies WHERE company_id = ?", ["non_demo_company"]);
       assert.equal(Number(otherRows[0].n), 1, "non-demo data must remain untouched");
       const demoContracts = await driver.query("SELECT COUNT(*) AS n FROM pf_contracts WHERE company_id = ?", ["demo-pelican-pf"]);
@@ -162,7 +193,7 @@ test("Stage 2 P2 cleanups: malformed rational strings and mixed-role contact inq
   );
   await withEngine("sqlite", t, async (driver) => {
     const vault = new PfPiiVault({ keys: { k1: "mix-key" }, primaryKeyId: "k1" });
-    await seedPelicanSampleData(driver, { vault });
+    await seedPelicanSampleData(driver, { vault, initDemo: true });
     // Mixed internal + portal role sees internal explicit actions and is not denied by portal-only guard.
     const asMixed = await inCtx(
       driver,

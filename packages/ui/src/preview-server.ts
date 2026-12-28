@@ -18,6 +18,7 @@ import {
   PfError,
 } from "@shing.wong/sure-premium-finance-model";
 import {
+  assertBoundedRational,
   normalizeRational,
   parseDecimalToRational,
   type Rational,
@@ -33,8 +34,10 @@ import {
   createPostgresPfStoreDriver,
   createRoutes,
   createSqlitePfStoreDriver,
+  initializeDemoDatabase,
   invokePfRoute,
   pelicanEmail,
+  readDemoMarker,
   seedPelicanSampleData,
   sha256Text,
   submitContactInquiry,
@@ -50,6 +53,8 @@ export interface PreviewServerOptions {
   readonly bindHost?: string;
   readonly port?: number;
   readonly allowNonLoopback?: boolean;
+  readonly initDemo?: boolean;
+  readonly trustProxy?: boolean;
 }
 
 export interface PreviewServerHandle {
@@ -139,6 +144,7 @@ interface RunningState {
   readonly sessions: Map<string, SessionRecord>;
   readonly companyName: string;
   readonly supportEmail: string;
+  readonly trustProxy: boolean;
 }
 
 function jsonStringify(value: unknown): string {
@@ -391,14 +397,22 @@ function parseCookies(req: IncomingMessage): Record<string, string> {
   return out;
 }
 
-function isHttps(req: IncomingMessage): boolean {
+function isHttps(req: IncomingMessage, trustProxy: boolean): boolean {
+  const socket = req.socket as { encrypted?: boolean } | undefined;
+  if (Boolean(socket?.encrypted) === true) return true;
+  if (trustProxy !== true) return false;
   const forwarded = req.headers["x-forwarded-proto"];
   const proto = Array.isArray(forwarded) ? forwarded[0] : forwarded;
   return typeof proto === "string" && proto.split(",")[0]?.trim().toLowerCase() === "https";
 }
 
-function sessionCookie(token: string, req: IncomingMessage, maxAgeSeconds = SESSION_TTL_MS / 1000): string {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(maxAgeSeconds)}${isHttps(req) ? "; Secure" : ""}`;
+function sessionCookie(
+  token: string,
+  req: IncomingMessage,
+  trustProxy: boolean,
+  maxAgeSeconds = SESSION_TTL_MS / 1000,
+): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(maxAgeSeconds)}${isHttps(req, trustProxy) ? "; Secure" : ""}`;
 }
 
 function getSession(req: IncomingMessage, state: RunningState): SessionRecord | null {
@@ -532,15 +546,17 @@ function rationalFromPublicValue(value: unknown): Rational {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
     if (record.num !== undefined && record.denom !== undefined) {
+      let raw: { num: bigint; denom: bigint };
       try {
-        const raw = {
+        raw = {
           num: BigInt(String(record.num)),
           denom: BigInt(String(record.denom)),
         };
-        return normalizeRational(raw);
       } catch {
         throw new PfError("E_PF_CLI_ARGS", "Expected exact Rational value", { reason: "invalid_rational" });
       }
+      assertBoundedRational(raw, "rational");
+      return normalizeRational(raw);
     }
   }
   if (typeof value === "string") return parseDecimalToRational(value.trim());
@@ -570,6 +586,7 @@ function isRetryableTransactionError(error: unknown): boolean {
   const message = String(record?.message ?? "");
   if (["40001", "40P01"].includes(code)) return true;
   if (/SQLITE_BUSY|SQLITE_LOCKED|database is locked|database table is locked/i.test(message)) return true;
+  if (/pf_public_rate_limits concurrent/i.test(message)) return true;
   if (/pf_public_rate_limits/i.test(message) && /UNIQUE|duplicate/i.test(message)) return true;
   if (code === "23505" && /pf_public_rate_limits/i.test(message)) return true;
   return false;
@@ -599,38 +616,38 @@ async function consumeRateLimit(
   nowMs: number,
 ): Promise<void> {
   await tx.execute("DELETE FROM pf_public_rate_limits WHERE expires_at_ms <= ?", [nowMs]);
+  const updated = await tx.execute(
+    "UPDATE pf_public_rate_limits SET count = count + 1 WHERE bucket_key = ? AND expires_at_ms > ? AND count < ?",
+    [bucketKey, nowMs, max],
+  );
+  if (updated.rowCount === 1) return;
   const rows = await tx.query("SELECT * FROM pf_public_rate_limits WHERE bucket_key = ?", [bucketKey]);
   const row = rows[0];
+  if (row && Number(row.expires_at_ms) > nowMs) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((Number(row.expires_at_ms) - nowMs) / 1000));
+    throw new PfError("E_PF_RATE_LIMITED", "Public submission rate limit exceeded", {
+      retryAfterSeconds,
+      max,
+      windowMs,
+    });
+  }
+  const expiresAt = nowMs + windowMs;
   if (row) {
-    const storedExpiresAt = Number(row.expires_at_ms);
-    if (storedExpiresAt > nowMs) {
-      const count = Number(row.count);
-      if (count >= max) {
-        const retryAfterSeconds = Math.max(1, Math.ceil((storedExpiresAt - nowMs) / 1000));
-        throw new PfError("E_PF_RATE_LIMITED", "Public submission rate limit exceeded", {
-          retryAfterSeconds,
-          max,
-          windowMs,
-        });
-      }
-      const updated = await tx.execute(
-        "UPDATE pf_public_rate_limits SET count = ?, expires_at_ms = ? WHERE bucket_key = ? AND count = ?",
-        [count + 1, storedExpiresAt, bucketKey, count],
-      );
-      if (updated.rowCount !== 1) throw new Error("pf_public_rate_limits concurrent update conflict");
-    } else {
-      const expiresAt = nowMs + windowMs;
-      const updated = await tx.execute(
-        "UPDATE pf_public_rate_limits SET window_start_ms = ?, count = ?, expires_at_ms = ? WHERE bucket_key = ?",
-        [nowMs, 1, expiresAt, bucketKey],
-      );
-      if (updated.rowCount !== 1) throw new Error("pf_public_rate_limits concurrent window update conflict");
-    }
-  } else {
-    const expiresAt = nowMs + windowMs;
+    const reset = await tx.execute(
+      "UPDATE pf_public_rate_limits SET window_start_ms = ?, count = 1, expires_at_ms = ? WHERE bucket_key = ? AND expires_at_ms <= ?",
+      [nowMs, expiresAt, bucketKey, nowMs],
+    );
+    if (reset.rowCount !== 1) throw new Error("pf_public_rate_limits concurrent reset conflict");
+    return;
+  }
+  try {
     await tx.execute(
       "INSERT INTO pf_public_rate_limits (bucket_key, window_start_ms, count, expires_at_ms) VALUES (?, ?, ?, ?)",
       [bucketKey, nowMs, 1, expiresAt],
+    );
+  } catch (error) {
+    throw new Error(
+      `pf_public_rate_limits concurrent insert conflict: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
 }
@@ -965,7 +982,7 @@ async function handleAuthenticatedApi(
   }
   const query = queryObject(url);
   const mfaFresh = session.mfaVerifiedAt !== null && Date.now() - session.mfaVerifiedAt < MFA_TTL_MS;
-  const idempotencyHeader = req.headers["x-idempotency-key"];
+  const idempotencyHeader = req.headers["x-idempotency-key"] ?? req.headers["idempotency-key"];
   const idempotencyKey = Array.isArray(idempotencyHeader) ? idempotencyHeader[0] : idempotencyHeader;
   const result = await withTransactionRetry(state.driver, async (tx) => {
     const ctx = createPfExecutionContext(tx, {
@@ -1101,7 +1118,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, state: R
     };
     state.sessions.set(token, record);
     const view = sessionView(record);
-    sendJson(res, 200, { ok: true, data: view, ...view }, { "Set-Cookie": sessionCookie(token, req) });
+    sendJson(res, 200, { ok: true, data: view, ...view }, { "Set-Cookie": sessionCookie(token, req, state.trustProxy) });
     return;
   }
   if (method === "GET" && pathname === "/api/session") {
@@ -1130,7 +1147,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, state: R
     checkCsrf(req, session);
     state.sessions.delete(session.token);
     sendJson(res, 200, { ok: true, data: { loggedOut: true } }, {
-      "Set-Cookie": sessionCookie("", req, 0),
+      "Set-Cookie": sessionCookie("", req, state.trustProxy, 0),
     });
     return;
   }
@@ -1221,6 +1238,17 @@ export async function startPreviewServer(options: PreviewServerOptions): Promise
     await applyPfSchema(driver);
     await createPreviewTables(driver);
     const demoRows = await assertDemoOnlyDatabase(driver);
+    const externalTarget = Boolean(options.driver || options.databaseUrl);
+    const marker = await readDemoMarker(driver);
+    if (!marker.marked) {
+      const mayInitialize = demoRows === 0 && (externalTarget ? options.initDemo === true : true);
+      if (!mayInitialize) {
+        throw new PfError("E_PF_CONFLICT", "Preview database is missing the explicit pf_demo_metadata marker", {
+          reason: "demo_marker_missing",
+        });
+      }
+      await initializeDemoDatabase(driver);
+    }
     const vault = new PfPiiVault({
       keys: {
         k1: randomBytes(32),
@@ -1253,6 +1281,7 @@ export async function startPreviewServer(options: PreviewServerOptions): Promise
       sessions: new Map(),
       companyName: PELICAN_COMPANY_NAME,
       supportEmail: pelicanEmail("support"),
+      trustProxy: options.trustProxy === true,
     };
     server = createServer((req, res) => {
       void handleRequest(req, res, state).catch((error) => {

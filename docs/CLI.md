@@ -147,7 +147,7 @@ notice for Sure SDK components, and the Corresponding Source URL.
 ## Demo Seed
 
 ```bash
-sure-pf --agent demo seed --db /path/outside/repo/demo.db [--force]
+sure-pf --agent demo seed --db /path/outside/repo/demo.db [--init-demo] [--force]
 ```
 
-Seeds the deterministic 28-contract Pelican Premium Finance LLC (Demo) dataset into a SQLite database outside the repository working tree. Repeating without `--force` returns `409 E_PF_CONFLICT` (`demo_already_seeded`). `--force` is permitted only when all existing `pf_*` rows belong to `demo-pelican-pf`; any non-demo company row returns `409 E_PF_CONFLICT` (`non_demo_data_present`) and is never deleted.
+Seeds the deterministic 28-contract Pelican Premium Finance LLC (Demo) dataset into a SQLite database outside the repository working tree. An unmarked empty database requires `--init-demo`; without it seeding fails closed with `409 E_PF_CONFLICT` (`demo_marker_missing`). `--init-demo` writes the explicit portable `pf_demo_metadata` rows (`demo_marker = sure-pf-demo-v1`, `company_id = demo-pelican-pf`) before seeding. Repeating without `--force` returns `409 E_PF_CONFLICT` (`demo_already_seeded`). `--force` is permitted only when all existing `pf_*` rows belong to `demo-pelican-pf`; any non-demo company row returns `409 E_PF_CONFLICT` (`non_demo_data_present`) and is never deleted.

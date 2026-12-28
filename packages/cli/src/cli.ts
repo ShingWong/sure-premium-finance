@@ -104,7 +104,7 @@ const VALUE_FLAGS = new Set([
   "pg-url",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help", "force"]);
+const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help", "force", "init-demo"]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const flags = new Map<string, string | boolean>();
@@ -357,6 +357,7 @@ async function run(args: ParsedArgs): Promise<unknown> {
       await applyPfSchema(driver);
       const summary = await host.seedPelicanSampleData(driver, {
         ...(flagBool(args, "force") ? { force: true } : {}),
+        ...(flagBool(args, "init-demo") ? { initDemo: true } : {}),
       });
       return summary;
     } finally {

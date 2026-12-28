@@ -29,7 +29,7 @@ Stage 3 adds the UI and demo verification layer:
 
 - `packages/ui` (`@shing.wong/sure-premium-finance-ui`): `sure-factor`-generated form/data-table components, all 7 `sure-ui` themes, 4 presentation skins, zero-hydration ESM bundles, 8-screen internal workbench, focused `pf_agent` portal shell, unauthenticated public pay/contact/legal/license pages, Mode-A `VerticalUiModule` contract, and a fail-closed preview/demo HTTP server with strict CSP, CSRF/Origin checks, MFA step-up, atomic public nonces and rate limits.
 - `packages/host-node` sample data: deterministic clean-room 28-contract `Pelican Premium Finance LLC (Demo)` dataset across LA/MS/TX/FL and 2026/2027, all lifecycle states, all 6 notice types, carrier disbursements, ACH authorizations, payment notices and contact inquiries, seeded transactionally through real Stage 1/2 domain functions.
-- `packages/cli`: `sure-pf demo seed --db <path> [--force]` with non-demo protection and deterministic `--agent` summary.
+- `packages/cli`: `sure-pf demo seed --db <path> [--init-demo] [--force]` with non-demo protection and deterministic `--agent` summary.
 - `docs/UI-ARCHITECTURE.md` — architecture, security boundaries, sample database and E2E coverage.
 
 Stage 1 adds the pure calculation package `@shing.wong/sure-premium-finance-rules`:

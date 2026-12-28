@@ -48,6 +48,8 @@ export const PELICAN_COMPANY_ID = "demo-pelican-pf" as const;
 export const PELICAN_COMPANY_NAME = "Pelican Premium Finance LLC (Demo)" as const;
 export const PELICAN_BOOK_ID = "book-main" as const;
 export const PELICAN_EMAIL_DOMAIN = "pelican-pf.example.invalid" as const;
+export const DEMO_MARKER_KEY = "demo_marker" as const;
+export const DEMO_MARKER_VALUE = "sure-pf-demo-v1" as const;
 
 export function pelicanEmail(localPart: string): string {
   return `${localPart}@${PELICAN_EMAIL_DOMAIN}`;
@@ -56,8 +58,15 @@ export function pelicanEmail(localPart: string): string {
 export interface PelicanSeedOptions {
   readonly force?: boolean;
   readonly ifAlreadySeeded?: "verify";
+  readonly initDemo?: boolean;
   readonly vault?: PfPiiVault;
   readonly now?: Date;
+}
+
+export interface DemoMarkerState {
+  readonly marked: boolean;
+  readonly demoMarker: string | null;
+  readonly companyId: string | null;
 }
 
 export interface PelicanSeedSummary {
@@ -201,6 +210,80 @@ async function assertNoNonDemoRows(tx: PfStoreTransaction): Promise<void> {
       }
     }
   }
+}
+
+async function ensureDemoMetadataTable(tx: PfStoreTransaction): Promise<void> {
+  await tx.execute("CREATE TABLE IF NOT EXISTS pf_demo_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+}
+
+async function writeDemoMetadata(tx: PfStoreTransaction): Promise<void> {
+  await ensureDemoMetadataTable(tx);
+  const entries: readonly (readonly [string, string])[] = [
+    [DEMO_MARKER_KEY, DEMO_MARKER_VALUE],
+    ["company_id", PELICAN_COMPANY_ID],
+  ];
+  for (const [key, value] of entries) {
+    const existing = await tx.query("SELECT key FROM pf_demo_metadata WHERE key = ?", [key]);
+    if (existing.length > 0) {
+      await tx.execute("UPDATE pf_demo_metadata SET value = ? WHERE key = ?", [value, key]);
+    } else {
+      await tx.execute("INSERT INTO pf_demo_metadata (key, value) VALUES (?, ?)", [key, value]);
+    }
+  }
+}
+
+function isMissingDemoMetadataTable(error: unknown): boolean {
+  const record = error as { code?: unknown; message?: unknown } | null;
+  const code = String(record?.code ?? "");
+  const message = String(record?.message ?? "");
+  if (code === "42P01") return true;
+  return /no such table:\s*pf_demo_metadata|relation "pf_demo_metadata" does not exist|table \"?pf_demo_metadata\"? does not exist/i.test(message);
+}
+
+export async function readDemoMarker(
+  db: PfStoreTransaction | PfStoreDriver,
+): Promise<DemoMarkerState> {
+  try {
+    const rows = await db.query(
+      "SELECT key, value FROM pf_demo_metadata WHERE key IN (?, ?)",
+      [DEMO_MARKER_KEY, "company_id"],
+    );
+    const values = new Map<string, string>();
+    for (const row of rows) values.set(str(row.key), str(row.value));
+    const demoMarker = values.get(DEMO_MARKER_KEY) ?? null;
+    const companyId = values.get("company_id") ?? null;
+    return {
+      marked: demoMarker === DEMO_MARKER_VALUE && companyId === PELICAN_COMPANY_ID,
+      demoMarker,
+      companyId,
+    };
+  } catch (error) {
+    if (isMissingDemoMetadataTable(error)) {
+      return { marked: false, demoMarker: null, companyId: null };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Initialize the explicit demo-DB identity marker on an empty or demo-only
+ * database. Any non-demo row across the 15 pf_* tables fails closed.
+ */
+export async function initializeDemoDatabase(driver: PfStoreDriver): Promise<{
+  readonly initialized: true;
+  readonly companyId: string;
+  readonly demoMarker: string;
+}> {
+  if (!driver || typeof driver.withTransaction !== "function") {
+    throw new PfError("E_PF_CLI_ARGS", "initializeDemoDatabase requires a store driver", {
+      reason: "invalid_driver",
+    });
+  }
+  await driver.withTransaction(async (tx) => {
+    await assertNoNonDemoRows(tx);
+    await writeDemoMetadata(tx);
+  });
+  return { initialized: true, companyId: PELICAN_COMPANY_ID, demoMarker: DEMO_MARKER_VALUE };
 }
 
 async function countRows(tx: PfStoreTransaction, table: string, where = "", params: readonly unknown[] = []): Promise<number> {
@@ -360,6 +443,16 @@ async function seedInsideTransaction(
 ): Promise<{ summary: PelicanSeedSummary; alreadySeeded: boolean; forcedReseed: boolean }> {
   await assertNoNonDemoRows(tx);
   const demoRows = await countRows(tx, "pf_agencies", "WHERE company_id = ?", [PELICAN_COMPANY_ID]);
+  const marker = await readDemoMarker(tx);
+  if (!marker.marked) {
+    if (options.initDemo === true && demoRows === 0) {
+      await writeDemoMetadata(tx);
+    } else {
+      conflict("Demo database is missing the explicit pf_demo_metadata marker; run initializeDemoDatabase / --init-demo on an empty database first", {
+        reason: "demo_marker_missing",
+      });
+    }
+  }
   if (demoRows > 0) {
     if (options.ifAlreadySeeded === "verify") {
       await verifyCompleteness(tx);

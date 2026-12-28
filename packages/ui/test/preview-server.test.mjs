@@ -3,6 +3,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { startPreviewServer } from "../dist/index.js";
 import {
   PfPiiVault,
@@ -67,7 +70,11 @@ async function adminSession(base, credentials) {
 for (const engine of ENGINES) {
   test(`preview server security, public concurrency, MFA/CSRF and raw previews (${engine})`, async (t) => {
     await withEngine(engine, t, async (driver) => {
-      const server = await startPreviewServer({ demoMode: true, driver });
+      await assert.rejects(
+        () => startPreviewServer({ demoMode: true, driver }),
+        (error) => error.code === "E_PF_CONFLICT" && error.details?.reason === "demo_marker_missing",
+      );
+      const server = await startPreviewServer({ demoMode: true, driver, initDemo: true });
       try {
         const base = server.url;
 
@@ -111,6 +118,37 @@ for (const engine of ENGINES) {
         for (const res of payRace) assert.equal(res.headers.get("set-cookie"), null);
         const noticeAfter = Number((await driver.query("SELECT COUNT(*) AS n FROM pf_payment_notices WHERE company_id = ?", ["demo-pelican-pf"]))[0].n);
         assert.equal(noticeAfter, noticeBefore + 1);
+
+        // Six concurrent valid pay requests against an already-populated rate bucket:
+        // all succeed with 201 and the bucket count increments by exactly 6.
+        const rateBeforeRows = await driver.query(
+          "SELECT count FROM pf_public_rate_limits WHERE bucket_key LIKE ?",
+          ["public:pay:%"],
+        );
+        assert.equal(rateBeforeRows.length, 1);
+        const rateCountBefore = Number(rateBeforeRows[0].count);
+        const concurrentNonces = await Promise.all(Array.from({ length: 6 }, () => publicNonce(base)));
+        const concurrentPay = await Promise.all(
+          concurrentNonces.map((nonce) =>
+            fetch(`${base}/public/premium-finance/pay`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                nonce,
+                contractId: String(activeContract.id),
+                dataClassification: "check_notice",
+                amount: "2.50",
+                payerName: "Concurrent Payer",
+              }),
+            }),
+          ),
+        );
+        assert.deepEqual(concurrentPay.map((res) => res.status), [201, 201, 201, 201, 201, 201]);
+        const rateAfterRows = await driver.query(
+          "SELECT count FROM pf_public_rate_limits WHERE bucket_key LIKE ?",
+          ["public:pay:%"],
+        );
+        assert.equal(Number(rateAfterRows[0].count) - rateCountBefore, 6);
 
         // Concurrent contact nonce race: exactly one 201 and one 409.
         const inquiryBefore = Number((await driver.query("SELECT COUNT(*) AS n FROM pf_contact_inquiries WHERE company_id = ?", ["demo-pelican-pf"]))[0].n);
@@ -203,13 +241,54 @@ for (const engine of ENGINES) {
         // Unauthenticated API/session rejections and cookie Secure attribute behavior.
         assert.equal((await fetch(`${base}/api/session`)).status, 401);
         const adminEmail = pelicanEmail("admin");
-        const secureLogin = await login(base, adminEmail, server.credentials[adminEmail], { "x-forwarded-proto": "https" });
-        assert.equal(secureLogin.status, 200);
-        assert.match(secureLogin.headers.get("set-cookie") ?? "", /; Secure/);
+        const forwardedLogin = await login(base, adminEmail, server.credentials[adminEmail], { "x-forwarded-proto": "https" });
+        assert.equal(forwardedLogin.status, 200);
+        assert.doesNotMatch(forwardedLogin.headers.get("set-cookie") ?? "", /; Secure/);
         const plainLogin = await login(base, adminEmail, server.credentials[adminEmail]);
         assert.equal(plainLogin.status, 200);
         assert.doesNotMatch(plainLogin.headers.get("set-cookie") ?? "", /; Secure/);
         const session = await adminSession(base, server.credentials);
+
+        // Explicit 300-bit rational input fails with bounded 400 E_PF_CLI_ARGS.
+        const huge = (1n << 300n).toString();
+        const hugeRational = await fetch(`${base}/api/v/premium-finance/quotes/calculate`, {
+          method: "POST",
+          headers: { cookie: session.cookie, "content-type": "application/json", "x-csrf-token": session.csrf },
+          body: JSON.stringify({
+            jurisdictionCode: "US-LA",
+            effectiveYear: 2026,
+            effectiveDate: "2026-01-01",
+            borrowerType: "commercial",
+            grossPremium: { num: huge, denom: "1" },
+            downPayment: "0.00",
+            installmentCount: 6,
+            requestedAnnualRate: "0.12",
+            executionMode: "production",
+          }),
+        });
+        assert.equal(hugeRational.status, 400);
+        const hugeJson = await hugeRational.json();
+        assert.equal(hugeJson.error.code, "E_PF_CLI_ARGS");
+        assert.equal(hugeJson.error.details.reason, "rational_too_large");
+
+        // Both idempotency-key and x-idempotency-key headers are accepted.
+        const aliasKey = `preview-idem-alias-${engine}`;
+        const aliasPayment = await fetch(`${base}/api/v/premium-finance/contracts/${activeContract.id}/payments`, {
+          method: "POST",
+          headers: {
+            cookie: session.cookie,
+            "content-type": "application/json",
+            "x-csrf-token": session.csrf,
+            "idempotency-key": aliasKey,
+          },
+          body: JSON.stringify({ amount: "1.00", effectiveDate: "2026-12-28", paymentMethod: "ach" }),
+        });
+        assert.equal(aliasPayment.status, 201);
+        const aliasRows = await driver.query(
+          "SELECT COUNT(*) AS n FROM pf_servicing_events WHERE company_id = ? AND idempotency_key = ?",
+          ["demo-pelican-pf", aliasKey],
+        );
+        assert.equal(Number(aliasRows[0].n), 1);
         const mixedEmail = pelicanEmail("mixed");
         const mixedLogin = await login(base, mixedEmail, server.credentials[mixedEmail]);
         assert.equal(mixedLogin.status, 200);
@@ -344,11 +423,39 @@ for (const engine of ENGINES) {
         () => startPreviewServer({ demoMode: true, driver }),
         (error) => error.code === "E_PF_CONFLICT" && error.details?.reason === "non_demo_data_present",
       );
+      await assert.rejects(
+        () => startPreviewServer({ demoMode: true, driver, initDemo: true }),
+        (error) => error.code === "E_PF_CONFLICT" && error.details?.reason === "non_demo_data_present",
+      );
       const preserved = await driver.query("SELECT COUNT(*) AS n FROM pf_agencies WHERE company_id = ?", ["other_company"]);
       assert.equal(Number(preserved[0].n), 1);
     });
   });
 }
+
+test("preview server databaseUrl requires explicit marker or initDemo: true on an empty DB", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sure-pf-preview-url-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "preview-demo.db");
+  await assert.rejects(
+    () => startPreviewServer({ demoMode: true, databaseUrl: dbPath }),
+    (error) => error.code === "E_PF_CONFLICT" && error.details?.reason === "demo_marker_missing",
+  );
+  const initialized = await startPreviewServer({ demoMode: true, databaseUrl: dbPath, initDemo: true });
+  try {
+    const page = await fetch(`${initialized.url}/`);
+    assert.equal(page.status, 200);
+  } finally {
+    await initialized.close();
+  }
+  const reopened = await startPreviewServer({ demoMode: true, databaseUrl: dbPath });
+  try {
+    const html = await fetch(`${reopened.url}/legal/license`).then((r) => r.text());
+    assert.ok(html.includes("AGPL-3.0-or-later OR LicenseRef-Commercial"));
+  } finally {
+    await reopened.close();
+  }
+});
 
 test("preview server fail-closed startup guards: demoMode, production env, non-loopback bind", async () => {
   await assert.rejects(
@@ -380,6 +487,21 @@ test("preview server fail-closed startup guards: demoMode, production env, non-l
   } finally {
     if (priorProduction === undefined) delete process.env.SURE_PF_PRODUCTION;
     else process.env.SURE_PF_PRODUCTION = priorProduction;
+  }
+});
+
+test("preview server emits Secure cookies only for TLS sockets or explicitly trusted proxies", async () => {
+  const trusted = await startPreviewServer({ demoMode: true, trustProxy: true });
+  try {
+    const email = pelicanEmail("admin");
+    const forwarded = await login(trusted.url, email, trusted.credentials[email], { "x-forwarded-proto": "https" });
+    assert.equal(forwarded.status, 200);
+    assert.match(forwarded.headers.get("set-cookie") ?? "", /; Secure/);
+    const plain = await login(trusted.url, email, trusted.credentials[email]);
+    assert.equal(plain.status, 200);
+    assert.doesNotMatch(plain.headers.get("set-cookie") ?? "", /; Secure/);
+  } finally {
+    await trusted.close();
   }
 });
 

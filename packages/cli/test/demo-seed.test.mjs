@@ -32,7 +32,14 @@ test("CLI demo seed writes outside repo, returns deterministic summary, and enfo
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = join(dir, "demo.db");
 
-  const seeded = runCli(["--agent", "demo", "seed", "--db", dbPath]);
+  const unmarked = runCli(["--agent", "demo", "seed", "--db", dbPath]);
+  assert.equal(unmarked.status, 4);
+  const unmarkedJson = JSON.parse(unmarked.stdout);
+  assert.equal(unmarkedJson.ok, false);
+  assert.equal(unmarkedJson.error.code, "E_PF_CONFLICT");
+  assert.equal(unmarkedJson.error.details.reason, "demo_marker_missing");
+
+  const seeded = runCli(["--agent", "demo", "seed", "--db", dbPath, "--init-demo"]);
   assert.equal(seeded.status, 0, seeded.stdout + seeded.stderr);
   const parsed = JSON.parse(seeded.stdout);
   assert.equal(parsed.ok, true);
@@ -52,6 +59,16 @@ test("CLI demo seed writes outside repo, returns deterministic summary, and enfo
   const forced = runCli(["--agent", "demo", "seed", "--db", dbPath, "--force"]);
   assert.equal(forced.status, 0, forced.stdout + forced.stderr);
   assert.equal(JSON.parse(forced.stdout).data.contracts, 28);
+  const markerDriver = await createSqlitePfStoreDriver(dbPath);
+  try {
+    const markerRows = await markerDriver.query("SELECT key, value FROM pf_demo_metadata ORDER BY key");
+    assert.deepEqual(markerRows.map((row) => [row.key, row.value]), [
+      ["company_id", "demo-pelican-pf"],
+      ["demo_marker", "sure-pf-demo-v1"],
+    ]);
+  } finally {
+    await markerDriver.close();
+  }
 
   const insideRepo = join(REPO_ROOT, "demo-seed-forbidden.db");
   const refused = runCli(["--agent", "demo", "seed", "--db", insideRepo]);
@@ -91,6 +108,9 @@ test("CLI demo seed writes outside repo, returns deterministic summary, and enfo
   const mixedJson = JSON.parse(mixed.stdout);
   assert.equal(mixedJson.error.code, "E_PF_CONFLICT");
   assert.equal(mixedJson.error.details.reason, "non_demo_data_present");
+  const mixedInit = runCli(["--agent", "demo", "seed", "--db", mixedPath, "--force", "--init-demo"]);
+  assert.equal(mixedInit.status, 4);
+  assert.equal(JSON.parse(mixedInit.stdout).error.details.reason, "non_demo_data_present");
   const verifyDriver = await createSqlitePfStoreDriver(mixedPath);
   try {
     const rows = await verifyDriver.query("SELECT COUNT(*) AS n FROM pf_agencies WHERE company_id = ?", ["real_company"]);
