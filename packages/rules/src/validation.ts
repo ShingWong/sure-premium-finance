@@ -3,6 +3,7 @@
 
 import { PfError } from "@shing.wong/sure-premium-finance-model";
 import { abs, cmp, normalizeRational, type Rational } from "./rational.js";
+import { isSafeJsInteger } from "./db-codec.js";
 
 export const MAX_MONEY_CENTS = 10n ** 13n;
 export const MAX_INPUT_RATIONAL_BITS = 128;
@@ -99,13 +100,7 @@ export function assertIntegerInRange(
   maximum: number,
   fieldName: string,
 ): void {
-  if (
-    typeof value !== "number" ||
-    value !== value ||
-    value % 1 !== 0 ||
-    value < minimum ||
-    value > maximum
-  ) {
+  if (!isSafeJsInteger(value) || value < minimum || value > maximum) {
     argError("Integer value is outside the permitted bounds", {
       field: fieldName,
       reason: "invalid_integer",
@@ -114,12 +109,7 @@ export function assertIntegerInRange(
 }
 
 export function assertNonNegativeInteger(value: number, fieldName: string): void {
-  if (
-    typeof value !== "number" ||
-    value !== value ||
-    value % 1 !== 0 ||
-    value < 0
-  ) {
+  if (!isSafeJsInteger(value) || value < 0) {
     argError("Value must be a non-negative integer", {
       field: fieldName,
       reason: "invalid_integer",

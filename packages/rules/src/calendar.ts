@@ -3,6 +3,7 @@
 // All arithmetic uses integer year/month/day operations (zero Date timezone drift).
 
 import { PfError } from "@shing.wong/sure-premium-finance-model";
+import { isSafeJsInteger } from "./db-codec.js";
 
 export interface ParsedIsoDate {
   readonly year: number;
@@ -18,8 +19,8 @@ function invalidDate(iso: unknown, reason: string): never {
   });
 }
 
-function isIntegerNumber(value: number): boolean {
-  return typeof value === "number" && value === value && value % 1 === 0;
+function isIntegerNumber(value: unknown): value is number {
+  return isSafeJsInteger(value);
 }
 
 function integerError(field: string, reason: string): never {

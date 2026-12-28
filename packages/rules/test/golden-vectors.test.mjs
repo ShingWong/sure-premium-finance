@@ -196,12 +196,12 @@ test("all five packs across 2026 and 2027 with itemized Reg Z ledger reconciliat
 
 test("Florida four upfront/financed fee and tax combinations reconcile exactly", () => {
   const combos = [
-    ["upfront", "upfront", "1000.00", "980.00", "1100.00", "23.50"],
-    ["upfront", "financed", "1003.50", "983.50", "1103.50", "20.00"],
-    ["financed", "upfront", "1020.00", "1000.00", "1120.00", "3.50"],
-    ["financed", "financed", "1023.50", "1003.50", "1123.50", "0.00"],
+    ["upfront", "upfront", "1000.00", "980.00", "1100.00", "23.50", "1000.00"],
+    ["upfront", "financed", "1003.50", "983.50", "1103.50", "20.00", "1003.50"],
+    ["financed", "upfront", "1020.00", "1000.00", "1120.00", "3.50", "1000.00"],
+    ["financed", "financed", "1023.50", "1003.50", "1123.50", "0.00", "1003.50"],
   ];
-  for (const [feeMode, taxMode, contract, amountFinanced, totalScheduled, dueAtSigning] of combos) {
+  for (const [feeMode, taxMode, contract, amountFinanced, totalScheduled, dueAtSigning, ledgerDisbursed] of combos) {
     const quote = pf.calculateQuote({
       jurisdictionCode: "US-FL",
       effectiveYear: 2026,
@@ -224,7 +224,7 @@ test("Florida four upfront/financed fee and tax combinations reconcile exactly",
     assert.equal(dec(quote.totalFinanceCharge), "120.00");
     assert.equal(dec(quote.totalScheduledPayments), totalScheduled);
     assert.equal(dec(quote.dueAtSigning), dueAtSigning);
-    assert.equal(dec(quote.cashFlowLedger.totalDisbursed), contract);
+    assert.equal(dec(quote.cashFlowLedger.totalDisbursed), ledgerDisbursed);
     assert.equal(dec(quote.cashFlowLedger.totalUpfrontBorrowerCash), dueAtSigning);
     assert.equal(dec(quote.interestCharge), "100.00");
     assert.equal(dec(quote.statutoryInterestBase), "1000.00");

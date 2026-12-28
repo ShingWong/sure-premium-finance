@@ -24,7 +24,6 @@ import type {
   StatutoryRuleMetadata,
   SupportedEffectiveYear,
 } from "../types.js";
-import { registerCompanyOverrides } from "./override-registry.js";
 
 export const SUPPORTED_YEARS = Object.freeze([2026, 2027] as const);
 export const SUPPORTED_JURISDICTIONS = Object.freeze([
@@ -35,7 +34,7 @@ export const SUPPORTED_JURISDICTIONS = Object.freeze([
   "US-GENERIC",
 ] as const);
 
-const SOURCE_REVISION = "sure-premium-finance-stage1-rev1.2.5";
+const SOURCE_REVISION = "sure-premium-finance-stage1-rev1.2.6";
 const VERIFIED_AS_OF = "2026-12-28";
 
 const LA_SOURCE_URLS = [
@@ -131,6 +130,7 @@ function makeLa(year: SupportedEffectiveYear): JurisdictionRuleSet {
       ],
       commercialDefaultCap: r(36n, 100n),
       contractualCommercialAllowed: true,
+      commercialRateOverrideApplied: false,
       interestBasePolicy: "contract_principal",
     },
     originationFeeCap: {
@@ -180,6 +180,7 @@ function makeMs(year: SupportedEffectiveYear): JurisdictionRuleSet {
       personalFlatCap: r(36n, 100n),
       commercialDefaultCap: r(36n, 100n),
       contractualCommercialAllowed: true,
+      commercialRateOverrideApplied: false,
       principalCapThreshold: r(10000n),
       belowOrEqualThresholdCap: r(24n, 100n),
       interestBasePolicy: "contract_principal",
@@ -249,6 +250,7 @@ function makeTx(
       ],
       commercialDefaultCap: r(36n, 100n),
       contractualCommercialAllowed: true,
+      commercialRateOverrideApplied: false,
       interestBasePolicy: "contract_principal",
     },
     originationFeeCap: {
@@ -301,6 +303,7 @@ function makeFl(year: SupportedEffectiveYear): JurisdictionRuleSet {
       personalFlatCap: r(12n, 100n),
       commercialDefaultCap: r(12n, 100n),
       contractualCommercialAllowed: false,
+      commercialRateOverrideApplied: false,
       interestBasePolicy: "net_premium_only",
     },
     originationFeeCap: {
@@ -458,6 +461,7 @@ function makeGeneric(
       personalFlatCap: normalizeRational(config.maxAnnualRate),
       commercialDefaultCap: normalizeRational(config.maxAnnualRate),
       contractualCommercialAllowed: false,
+      commercialRateOverrideApplied: false,
       interestBasePolicy: "contract_principal",
     },
     originationFeeCap: {
@@ -629,6 +633,7 @@ export function getJurisdictionRuleSet(input: RuleSetLookupInput): JurisdictionR
     const rateCap: RateCapRule = {
       ...ruleSet.rateCap,
       commercialDefaultCap: overrides.commercialMaxAnnualRate,
+      commercialRateOverrideApplied: true,
     };
     ruleSet = { ...ruleSet, rateCap };
   }
@@ -651,6 +656,5 @@ export function getJurisdictionRuleSet(input: RuleSetLookupInput): JurisdictionR
     }
   }
 
-  if (overrides !== undefined) registerCompanyOverrides(ruleSet, overrides);
   return ruleSet;
 }

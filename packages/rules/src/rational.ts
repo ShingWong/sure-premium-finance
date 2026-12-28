@@ -135,7 +135,7 @@ export function max(a: Rational, b: Rational): Rational {
 }
 
 export function powInt(base: Rational, exp: number): Rational {
-  if (typeof exp !== "number" || exp !== exp || exp % 1 !== 0 || exp < 0 || exp > 1200) {
+  if (!isSafeJsInteger(exp) || exp < 0 || exp > 1200) {
     throw new PfError("E_PF_CLI_ARGS", "Exponent must be an integer in [0, 1200]", {
       field: "exp",
       reason: "invalid_exponent",
@@ -267,13 +267,7 @@ export function formatRationalDecimal(
   scaleDigits: number,
   rounding: "half_even" | "half_up" = "half_even",
 ): string {
-  if (
-    typeof scaleDigits !== "number" ||
-    scaleDigits !== scaleDigits ||
-    scaleDigits % 1 !== 0 ||
-    scaleDigits < 0 ||
-    scaleDigits > 18
-  ) {
+  if (!isSafeJsInteger(scaleDigits) || scaleDigits < 0 || scaleDigits > 18) {
     throw new PfError("E_PF_CLI_ARGS", "scaleDigits must be an integer in [0, 18]", {
       field: "scaleDigits",
       reason: "invalid_scale_digits",

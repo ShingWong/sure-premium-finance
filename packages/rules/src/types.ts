@@ -115,6 +115,7 @@ export interface RateCapRule {
   readonly personalFlatCap?: Rational;
   readonly commercialDefaultCap: Rational;
   readonly contractualCommercialAllowed: boolean;
+  readonly commercialRateOverrideApplied: boolean;
   readonly principalCapThreshold?: Rational;
   readonly belowOrEqualThresholdCap?: Rational;
   readonly interestBasePolicy: "contract_principal" | "net_premium_only";

@@ -22,7 +22,7 @@ calculation policies. They are not legal advice.
 | `US-GENERIC` | `US-GENERIC-2027.1` | `2027-01-01` .. `2027-12-31` | `requires_review` | `2026-12-28` | — |
 
 Every rule set embeds a `StatutoryRuleMetadata` record with `sourceUrls`,
-`sourceRevision` (`sure-premium-finance-stage1-rev1.2.5`), and the values above.
+`sourceRevision` (`sure-premium-finance-stage1-rev1.2.6`), and the values above.
 Unsupported years (`< 2026` or `> 2027`) and unknown jurisdiction codes fail closed
 with `422 E_PF_UNSUPPORTED_JURISDICTION`.
 
@@ -78,7 +78,7 @@ with `422 E_PF_UNSUPPORTED_JURISDICTION`.
   - `Tex. Fin. Code § 342.201(e)`: personal stepped rate brackets.
   - `Tex. Fin. Code § 342.201(f)` / `7 TAC § 83.503`: personal tiered administrative fee
     cap — `$25.00` at or below `$1,000`, `$100.00` above `$1,000`; commercial `$100.00`.
-  - `Tex. Fin. Code § 651.159` / `§ 342.203`: 10-day grace, 5% delinquency fee.
+  - `Tex. Ins. Code § 651.159` / `§ 342.203`: 10-day grace, 5% delinquency fee.
   - `Tex. Ins. Code § 651.161`: strict 10-day intent-to-cancel notice from mailing.
   - `Tex. Ins. Code § 651.158` / Chapter 342 Subchapter H: actuarial refund, `$5.00`
     refund de minimis; separate `$5.00` surplus refund de minimis under `§ 651.162(g)`.

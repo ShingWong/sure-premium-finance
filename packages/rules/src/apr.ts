@@ -261,21 +261,20 @@ export function computeUnitPeriods(input: {
     return input.dueDates.map((_, index) => rational(BigInt(index + 1)));
   }
 
-  let wholeMonths = 0;
-  while (true) {
-    const nextAnchor = addCalendarMonthsAnchored(input.effectiveDate, wholeMonths + 1);
-    if (nextAnchor <= firstDueDate) {
-      wholeMonths = wholeMonths + 1;
-    } else {
-      break;
-    }
-  }
-  const anchor = addCalendarMonthsAnchored(input.effectiveDate, wholeMonths);
-  const oddDays = diffCalendarDays(anchor, firstDueDate);
-  const t1 = rational(BigInt(wholeMonths) * 30n + BigInt(oddDays), 30n);
   const result: Rational[] = [];
-  for (let index = 0; index < input.dueDates.length; index = index + 1) {
-    result.push(add(t1, rational(BigInt(index))));
+  for (const dueDate of input.dueDates) {
+    let wholeMonths = 0;
+    while (true) {
+      const nextAnchor = addCalendarMonthsAnchored(input.effectiveDate, wholeMonths + 1);
+      if (nextAnchor <= dueDate) {
+        wholeMonths = wholeMonths + 1;
+      } else {
+        break;
+      }
+    }
+    const anchor = addCalendarMonthsAnchored(input.effectiveDate, wholeMonths);
+    const oddDays = diffCalendarDays(anchor, dueDate);
+    result.push(rational(BigInt(wholeMonths) * 30n + BigInt(oddDays), 30n));
   }
   return result;
 }

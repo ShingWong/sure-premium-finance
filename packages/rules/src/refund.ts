@@ -262,15 +262,27 @@ export function calculatePayoffQuote(
     input.schedule.length,
     "paidInstallmentCount",
   );
-  const unpaidLateFees =
-    input.unpaidLateFees === undefined ? ZERO : normalizeRational(input.unpaidLateFees);
-  const cancellationFee =
-    input.cancellationFee === undefined ? ZERO : normalizeRational(input.cancellationFee);
-  const unappliedCredits =
-    input.unappliedCredits === undefined ? ZERO : normalizeRational(input.unappliedCredits);
-  assertNonNegativeMoney(unpaidLateFees, "unpaidLateFees");
-  assertNonNegativeMoney(cancellationFee, "cancellationFee");
-  assertNonNegativeMoney(unappliedCredits, "unappliedCredits");
+  let unpaidLateFees: Rational;
+  if (input.unpaidLateFees === undefined) {
+    unpaidLateFees = ZERO;
+  } else {
+    assertNonNegativeMoney(input.unpaidLateFees, "unpaidLateFees");
+    unpaidLateFees = normalizeRational(input.unpaidLateFees);
+  }
+  let cancellationFee: Rational;
+  if (input.cancellationFee === undefined) {
+    cancellationFee = ZERO;
+  } else {
+    assertNonNegativeMoney(input.cancellationFee, "cancellationFee");
+    cancellationFee = normalizeRational(input.cancellationFee);
+  }
+  let unappliedCredits: Rational;
+  if (input.unappliedCredits === undefined) {
+    unappliedCredits = ZERO;
+  } else {
+    assertNonNegativeMoney(input.unappliedCredits, "unappliedCredits");
+    unappliedCredits = normalizeRational(input.unappliedCredits);
+  }
   if (cmp(cancellationFee, ruleSet.cancellationFeeCap) > 0) {
     throw new PfError(
       "E_PF_STATUTORY_CAP_EXCEEDED",

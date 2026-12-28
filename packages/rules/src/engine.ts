@@ -8,6 +8,7 @@ import {
   cmp,
   div,
   eq,
+  floorDivBigInt,
   isZero,
   max,
   min,
@@ -36,14 +37,12 @@ import {
 import { calculateDocStampTax } from "./doc-stamp.js";
 import { calculateDisclosedApr, computeUnitPeriods } from "./apr.js";
 import { getJurisdictionRuleSet } from "./jurisdictions/index.js";
-import { getRegisteredCompanyOverrides } from "./jurisdictions/override-registry.js";
 import type {
   AprPayment,
   BorrowerType,
   CalculationMethod,
   ChargeComponent,
   ChargeClassification,
-  CompanyRuleOverrides,
   InstallmentRow,
   InstallmentScheduleResult,
   JurisdictionRuleSet,
@@ -336,9 +335,13 @@ export function calculatePermittedFees(
 ): PermittedFeesResult {
   validateBorrowerType(input.borrowerType);
   assertPositiveMoney(input.netPremiumFinanced, "netPremiumFinanced");
-  const originationFee =
-    input.originationFee === undefined ? ZERO : normalizeRational(input.originationFee);
-  assertNonNegativeMoney(originationFee, "originationFee");
+  let originationFee: Rational;
+  if (input.originationFee === undefined) {
+    originationFee = ZERO;
+  } else {
+    assertNonNegativeMoney(input.originationFee, "originationFee");
+    originationFee = normalizeRational(input.originationFee);
+  }
   const originationFeeMode = input.originationFeeMode ?? "upfront";
   validateFundingMode(originationFeeMode, "originationFeeMode");
   const docStampTaxMode = input.docStampTaxMode ?? "upfront";
@@ -365,11 +368,20 @@ export function calculatePermittedFees(
   }
   validateInstrumentClassification(instrumentClassification);
 
-  const taxableObligation =
-    input.taxableObligation === undefined
-      ? normalizeRational(input.netPremiumFinanced)
-      : normalizeRational(input.taxableObligation);
-  assertBoundedRational(taxableObligation, "taxableObligation");
+  let taxableObligation: Rational;
+  if (input.taxableObligation === undefined) {
+    taxableObligation = normalizeRational(input.netPremiumFinanced);
+    assertBoundedRational(taxableObligation, "taxableObligation");
+  } else {
+    assertBoundedRational(input.taxableObligation, "taxableObligation");
+    if (cmp(input.taxableObligation, ZERO) < 0) {
+      argError("taxableObligation must be non-negative", {
+        field: "taxableObligation",
+        reason: "negative_taxable_obligation",
+      });
+    }
+    taxableObligation = normalizeRational(input.taxableObligation);
+  }
 
   const applicableOriginationFeeCap = resolveOriginationFeeCap(ruleSet.originationFeeCap, {
     borrowerType: input.borrowerType,
@@ -605,8 +617,7 @@ function assertOverrideApplicability(
   ruleSet: JurisdictionRuleSet,
   input: { readonly borrowerType: BorrowerType; readonly contractPrincipal: Rational },
 ): void {
-  const overrides: CompanyRuleOverrides | undefined = getRegisteredCompanyOverrides(ruleSet);
-  if (overrides?.commercialMaxAnnualRate === undefined) return;
+  if (!ruleSet.rateCap.commercialRateOverrideApplied) return;
   const jurisdictionCode = ruleSet.metadata.jurisdictionCode;
   const threshold = ruleSet.rateCap.principalCapThreshold;
   const atOrBelowMsThreshold =
@@ -750,17 +761,17 @@ export function calculateInstallmentSchedule(
   const applicableRateCap = resolved.applicableRateCap;
   const contractPrincipalCents = moneyCents(input.contractPrincipal, "contractPrincipal");
   const fixedCount = BigInt(input.installmentCount);
-  if (contractPrincipalCents < fixedCount) {
-    argError("Contract principal is too small for the requested installment count", {
-      field: "contractPrincipal",
-      reason: "installment_below_one_cent",
-    });
-  }
 
   const rows: InstallmentRow[] = [];
   let interestChargeCents: bigint;
 
   if (method === "actuarial" || method === "step_rate") {
+    if (contractPrincipalCents < fixedCount) {
+      argError("Contract principal is too small for the requested installment count", {
+        field: "contractPrincipal",
+        reason: "installment_below_one_cent",
+      });
+    }
     const monthlyRate = div(requestedAnnualRate, rational(12n));
     let basePaymentCents: bigint;
     if (isZero(monthlyRate)) {
@@ -832,9 +843,12 @@ export function calculateInstallmentSchedule(
       });
     }
     const sumOfDigits = (fixedCount * (fixedCount + 1n)) / 2n;
-    const baseTotalCents = roundHalfEvenCents(
+    let baseTotalCents = roundHalfEvenCents(
       div(centsToRational(totalOfPaymentsCents), rational(fixedCount)),
     );
+    if (baseTotalCents * (fixedCount - 1n) >= totalOfPaymentsCents) {
+      baseTotalCents = floorDivBigInt(totalOfPaymentsCents, fixedCount);
+    }
     let remainingPrincipalCents = contractPrincipalCents;
     let remainingInterestCents = interestChargeCents;
     for (let installmentNo = 1; installmentNo < input.installmentCount; installmentNo = installmentNo + 1) {
@@ -933,17 +947,18 @@ export function calculateRegZCashFlows(input: {
   const disbursements: { id: string; label: string; amount: Rational }[] = [
     {
       id: "net_premium_financed",
-      label: "Net premium financed",
+      label: "Net Premium Financed",
       amount: normalizeRational(input.netPremiumFinanced),
     },
   ];
-  const upfrontBorrowerCash: { id: string; label: string; amount: Rational }[] = [
-    {
+  const upfrontBorrowerCash: { id: string; label: string; amount: Rational }[] = [];
+  if (cmp(input.downPayment, ZERO) > 0) {
+    upfrontBorrowerCash.push({
       id: "down_payment",
-      label: "Down payment",
+      label: "Down Payment",
       amount: normalizeRational(input.downPayment),
-    },
-  ];
+    });
+  }
   for (let index = 0; index < input.components.length; index = index + 1) {
     const component = input.components[index];
     if (!component || typeof component !== "object") {
@@ -956,10 +971,14 @@ export function calculateRegZCashFlows(input: {
     const amount = normalizeRational(component.amount);
     if (component.fundingMode === "financed") {
       financedComponentsTotal = add(financedComponentsTotal, amount);
-      disbursements.push({ id: component.id, label: component.label, amount });
+      if (component.classification !== "finance_charge") {
+        disbursements.push({ id: component.id, label: component.label, amount });
+      }
     } else if (component.fundingMode === "upfront") {
       upfrontComponentsTotal = add(upfrontComponentsTotal, amount);
-      upfrontBorrowerCash.push({ id: component.id, label: component.label, amount });
+      if (cmp(amount, ZERO) > 0) {
+        upfrontBorrowerCash.push({ id: component.id, label: component.label, amount });
+      }
     } else {
       argError("Unsupported fee funding mode", {
         field: `components[${index}].fundingMode`,
@@ -969,6 +988,10 @@ export function calculateRegZCashFlows(input: {
     if (component.classification === "finance_charge") {
       prepaidFinanceCharges = add(prepaidFinanceCharges, amount);
     }
+  }
+  let totalDisbursed = ZERO;
+  for (const item of disbursements) {
+    totalDisbursed = add(totalDisbursed, item.amount);
   }
   const contractPrincipal = add(normalizeRational(input.netPremiumFinanced), financedComponentsTotal);
   const regZAmountFinanced = sub(contractPrincipal, prepaidFinanceCharges);
@@ -1017,7 +1040,7 @@ export function calculateRegZCashFlows(input: {
     cashFlowLedger: {
       disbursements,
       upfrontBorrowerCash,
-      totalDisbursed: contractPrincipal,
+      totalDisbursed,
       totalUpfrontBorrowerCash: dueAtSigning,
       totalScheduledPayments,
       regZReconciliationDelta,

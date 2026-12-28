@@ -2,6 +2,7 @@
 // Project Sure — delinquency fee precedence and statutory cancellation timing.
 
 import { PfError } from "@shing.wong/sure-premium-finance-model";
+import { isSafeJsInteger } from "./db-codec.js";
 import {
   addCalendarDays,
   addBusinessDays,
@@ -46,11 +47,7 @@ export function calculateDelinquencyFee(
     });
   }
   assertPositiveMoney(input.installmentAmount, "installmentAmount");
-  if (
-    typeof input.daysPastDue !== "number" ||
-    input.daysPastDue !== input.daysPastDue ||
-    input.daysPastDue % 1 !== 0
-  ) {
+  if (!isSafeJsInteger(input.daysPastDue)) {
     argError("daysPastDue must be an integer", {
       field: "daysPastDue",
       reason: "invalid_days_past_due",
@@ -106,12 +103,7 @@ export function calculateCancellationSchedule(
     outOfStateNotice && noticeRule.outOfStateIntentToCancelDays !== null
       ? noticeRule.outOfStateIntentToCancelDays
       : noticeRule.intentToCancelDays;
-  if (
-    typeof effectiveNoticeDays !== "number" ||
-    effectiveNoticeDays !== effectiveNoticeDays ||
-    effectiveNoticeDays % 1 !== 0 ||
-    effectiveNoticeDays < 0
-  ) {
+  if (!isSafeJsInteger(effectiveNoticeDays) || effectiveNoticeDays < 0) {
     internalError("Rule set has invalid intent-to-cancel notice days", {
       reason: "invalid_notice_days",
     });
@@ -124,12 +116,7 @@ export function calculateCancellationSchedule(
     readonly latestForwardDate: string;
   } | null = null;
   if (forwardDays !== null) {
-    if (
-      typeof forwardDays !== "number" ||
-      forwardDays !== forwardDays ||
-      forwardDays % 1 !== 0 ||
-      forwardDays < 1
-    ) {
+    if (!isSafeJsInteger(forwardDays) || forwardDays < 1) {
       internalError("Rule set has invalid carrier forward business days", {
         reason: "invalid_carrier_forward_days",
       });
