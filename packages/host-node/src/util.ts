@@ -9,8 +9,10 @@ import {
   PF_RBAC,
 } from "@shing.wong/sure-premium-finance-model";
 import {
+  assertBoundedRational,
   fromDbRational,
   isSafeJsInteger,
+  normalizeRational,
   parseDecimalToRational,
   rational,
   serializeCanonicalJson,
@@ -200,8 +202,16 @@ export function isoDatePart(iso: string): string {
 export function asRational(value: unknown, field: string): Rational {
   if (value && typeof value === "object") {
     const record = value as { num?: unknown; denom?: unknown };
-    if (typeof record.num === "bigint" && typeof record.denom === "bigint") {
-      return rational(record.num, record.denom);
+    if (
+      (typeof record.num === "bigint" || typeof record.num === "string") &&
+      (typeof record.denom === "bigint" || typeof record.denom === "string")
+    ) {
+      const raw = {
+        num: typeof record.num === "bigint" ? record.num : BigInt(String(record.num)),
+        denom: typeof record.denom === "bigint" ? record.denom : BigInt(String(record.denom)),
+      };
+      assertBoundedRational(raw, field);
+      return normalizeRational(raw);
     }
   }
   if (typeof value === "string") {
@@ -212,7 +222,11 @@ export function asRational(value: unknown, field: string): Rational {
     }
   }
   if (typeof value === "number" && Number.isFinite(value)) {
-    return rational(BigInt(Math.round(value * 100)), 100n);
+    try {
+      return parseDecimalToRational(String(value));
+    } catch {
+      argError("Expected exact Rational value", { field, reason: "invalid_rational" });
+    }
   }
   argError("Expected exact Rational value", { field, reason: "invalid_rational" });
 }

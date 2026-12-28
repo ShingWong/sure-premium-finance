@@ -75,6 +75,45 @@ export function unsealText(
   return vaultFor(ctx).unseal(ctx.companyId, table, column, String(value));
 }
 
+function updateEncryptedFields(
+  ctx: PfExecutionContext,
+  table: string,
+  existingRow: DbRow,
+  columns: readonly string[],
+  incoming: Record<string, unknown>,
+): { fields: Record<string, unknown>; piiKeyId: string | null } {
+  const vault = vaultFor(ctx);
+  const currentKeyId = vault.getPrimaryKeyId();
+  const fields: Record<string, unknown> = {};
+  const touched = columns.some((column) => incoming[column] !== undefined);
+  for (const column of columns) {
+    if (incoming[column] !== undefined) {
+      fields[column] = sealText(ctx, table, column, incoming[column]);
+    }
+  }
+  if (touched && (existingRow.pii_key_id ?? null) !== currentKeyId) {
+    for (const column of columns) {
+      if (incoming[column] !== undefined) continue;
+      const existingEncrypted = existingRow[column];
+      if (existingEncrypted === null || existingEncrypted === undefined) continue;
+      const plaintext = vault.unseal(ctx.companyId, table, column, String(existingEncrypted));
+      fields[column] = vault.sealWithKey(currentKeyId, ctx.companyId, table, column, plaintext);
+    }
+  }
+  let piiKeyId: string | null;
+  if (!touched) {
+    piiKeyId = existingRow.pii_key_id === null || existingRow.pii_key_id === undefined ? null : String(existingRow.pii_key_id);
+  } else {
+    const hasAnyEncrypted = columns.some((column) => {
+      if (fields[column] !== undefined) return fields[column] !== null;
+      const existingEncrypted = existingRow[column];
+      return existingEncrypted !== null && existingEncrypted !== undefined;
+    });
+    piiKeyId = hasAnyEncrypted ? currentKeyId : null;
+  }
+  return { fields, piiKeyId };
+}
+
 export function openMaybeJson(value: string | null): unknown {
   if (value === null) return null;
   try {
@@ -237,20 +276,19 @@ export async function updateAgency(
     fields.state_code = requireNonEmptyString(input.stateCode ?? input.state_code, "stateCode", 32);
   }
   if (input.status !== undefined) fields.status = validateStatus(input.status, ["active", "suspended", "inactive"], "status");
-  let keyId = existing.pii_key_id;
-  if (input.email !== undefined) {
-    fields.email_enc = sealText(ctx, "pf_agencies", "email_enc", input.email);
-    if (fields.email_enc) keyId = vaultFor(ctx).getPrimaryKeyId();
-  }
-  if (input.phone !== undefined) {
-    fields.phone_enc = sealText(ctx, "pf_agencies", "phone_enc", input.phone);
-    if (fields.phone_enc) keyId = vaultFor(ctx).getPrimaryKeyId();
-  }
-  if (input.address !== undefined) {
-    fields.address_json_enc = sealText(ctx, "pf_agencies", "address_json_enc", input.address);
-    if (fields.address_json_enc) keyId = vaultFor(ctx).getPrimaryKeyId();
-  }
-  fields.pii_key_id = keyId || null;
+  const piiIncoming: Record<string, unknown> = {};
+  if (input.email !== undefined) piiIncoming.email_enc = input.email;
+  if (input.phone !== undefined) piiIncoming.phone_enc = input.phone;
+  if (input.address !== undefined) piiIncoming.address_json_enc = input.address;
+  const updatedPii = updateEncryptedFields(
+    ctx,
+    "pf_agencies",
+    existing,
+    ["email_enc", "phone_enc", "address_json_enc"],
+    piiIncoming,
+  );
+  Object.assign(fields, updatedPii.fields);
+  fields.pii_key_id = updatedPii.piiKeyId;
   await updateOptimistic(ctx.tx, "pf_agencies", ctx.companyId, id, expectedVersion, fields);
   return getAgency(ctx, id);
 }
@@ -447,24 +485,20 @@ export async function updateBorrower(
     fields.borrower_type = type;
   }
   if (input.status !== undefined) fields.status = validateStatus(input.status, ["active", "inactive"], "status");
-  let keyId = existing.pii_key_id;
-  if (input.tin !== undefined) {
-    fields.tin_enc = sealText(ctx, "pf_borrowers", "tin_enc", input.tin);
-    if (fields.tin_enc) keyId = vaultFor(ctx).getPrimaryKeyId();
-  }
-  if (input.email !== undefined) {
-    fields.email_enc = sealText(ctx, "pf_borrowers", "email_enc", input.email);
-    if (fields.email_enc) keyId = vaultFor(ctx).getPrimaryKeyId();
-  }
-  if (input.phone !== undefined) {
-    fields.phone_enc = sealText(ctx, "pf_borrowers", "phone_enc", input.phone);
-    if (fields.phone_enc) keyId = vaultFor(ctx).getPrimaryKeyId();
-  }
-  if (input.address !== undefined) {
-    fields.address_json_enc = sealText(ctx, "pf_borrowers", "address_json_enc", input.address);
-    if (fields.address_json_enc) keyId = vaultFor(ctx).getPrimaryKeyId();
-  }
-  fields.pii_key_id = keyId || null;
+  const piiIncoming: Record<string, unknown> = {};
+  if (input.tin !== undefined) piiIncoming.tin_enc = input.tin;
+  if (input.email !== undefined) piiIncoming.email_enc = input.email;
+  if (input.phone !== undefined) piiIncoming.phone_enc = input.phone;
+  if (input.address !== undefined) piiIncoming.address_json_enc = input.address;
+  const updatedPii = updateEncryptedFields(
+    ctx,
+    "pf_borrowers",
+    existing,
+    ["tin_enc", "email_enc", "phone_enc", "address_json_enc"],
+    piiIncoming,
+  );
+  Object.assign(fields, updatedPii.fields);
+  fields.pii_key_id = updatedPii.piiKeyId;
   await updateOptimistic(ctx.tx, "pf_borrowers", ctx.companyId, id, expectedVersion, fields);
   return getBorrower(ctx, id);
 }

@@ -43,7 +43,7 @@ export function renderSafeDocument(input: {
     });
   }
   let cursorY = input.subtitle ? 80 : 60;
-  for (const line of input.lines.slice(0, 18)) {
+  for (const line of input.lines) {
     const text = line.label ? `${line.label}: ${line.value}` : line.value;
     elements.push({
       kind: "text",
@@ -57,7 +57,7 @@ export function renderSafeDocument(input: {
     cursorY += 13;
   }
   if (input.table && input.table.rows.length > 0) {
-    const tableY = Math.min(Math.max(cursorY + 8, 96), 360);
+    const tableY = Math.max(cursorY + 8, 96);
     elements.push({
       kind: "table",
       x: 36,

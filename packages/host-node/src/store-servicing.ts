@@ -52,6 +52,7 @@ import {
   requireNonEmptyString,
   requireOptionalString,
   reviveRationals,
+  scopeDenied,
   sha256Json,
   str,
   updateOptimistic,
@@ -312,25 +313,16 @@ async function computePayoffForContract(
   const schedule = buildStage1Schedule(contractRow, installments);
   let unearnedInterestRefund = ZERO;
   if (schedule.length > 0 && cmp(unpaidScheduledInterest, ZERO) > 0) {
-    try {
-      const refund = calculateStatutoryRefund(ruleSet, {
-        schedule,
-        effectiveDate,
-        payoffDate,
-        refundableFinanceCharge: totalScheduledInterest,
-        ...(input.refundMethodOverride !== undefined
-          ? { refundMethodOverride: input.refundMethodOverride as never }
-          : {}),
-      });
-      unearnedInterestRefund = min(refund.netRefund, unpaidScheduledInterest);
-    } catch (error) {
-      if (error instanceof PfError) {
-        throw new PfError("E_PF_STATUTORY_CAP_EXCEEDED", error.message, {
-          reason: "refund_override_less_beneficial_than_statutory_default",
-        });
-      }
-      throw error;
-    }
+    const refund = calculateStatutoryRefund(ruleSet, {
+      schedule,
+      effectiveDate,
+      payoffDate,
+      refundableFinanceCharge: totalScheduledInterest,
+      ...(input.refundMethodOverride !== undefined
+        ? { refundMethodOverride: input.refundMethodOverride as never }
+        : {}),
+    });
+    unearnedInterestRefund = min(refund.netRefund, unpaidScheduledInterest);
   }
   let rawBalance = add(unpaidPrincipal, unpaidScheduledInterest);
   rawBalance = sub(rawBalance, unearnedInterestRefund);
@@ -1020,6 +1012,8 @@ export async function reversePayment(
   assertSoD(ctx, nullableStr(originalRow.created_by), "premium-finance:payment:reverse");
   const originalPayload = reviveRationals(parseJsonColumn(originalRow.payload_json)) as Record<string, any>;
   const originalAllocations = Array.isArray(originalPayload.allocations) ? originalPayload.allocations : [];
+  const events = await loadEvents(ctx, contractId);
+  const paidMap = paidLateFeeMap(events, originalEventId);
   let totalPrincipalRestored = ZERO;
   let totalInterestRestored = ZERO;
   const restoredAllocations: Record<string, unknown>[] = [];
@@ -1037,11 +1031,29 @@ export async function reversePayment(
     const currentPaidInterest = readRational(row, "paid_interest");
     const restoredPrincipal = max(ZERO, sub(currentPaidPrincipal, principalPaid));
     const restoredInterest = max(ZERO, sub(currentPaidInterest, interestPaid));
-    const previousStatus = str(allocation.previousStatus ?? "scheduled");
+    const scheduledPrincipal = readRational(row, "scheduled_principal");
+    const scheduledInterest = readRational(row, "scheduled_interest");
+    const lateFeeAssessed = readRational(row, "late_fee");
+    const paidLateAfter = paidMap.get(no) ?? ZERO;
+    const unpaidLateAfter = max(ZERO, sub(lateFeeAssessed, paidLateAfter));
+    const fullyPaid =
+      cmp(restoredPrincipal, scheduledPrincipal) === 0 &&
+      cmp(restoredInterest, scheduledInterest) === 0 &&
+      cmp(unpaidLateAfter, ZERO) <= 0;
+    const newStatus = fullyPaid
+      ? "paid"
+      : cmp(unpaidLateAfter, ZERO) > 0
+        ? "late"
+        : cmp(restoredPrincipal, ZERO) > 0 || cmp(restoredInterest, ZERO) > 0
+          ? "partial"
+          : "scheduled";
     const previousPaidAt =
       allocation.previousPaidAt === undefined || allocation.previousPaidAt === null
         ? null
         : String(allocation.previousPaidAt);
+    const newPaidAt = fullyPaid
+      ? (row.paid_at === null || row.paid_at === undefined ? previousPaidAt : String(row.paid_at))
+      : null;
     await updateOptimistic(
       ctx.tx,
       "pf_installments",
@@ -1051,8 +1063,8 @@ export async function reversePayment(
       {
         ...rationalParams("paid_principal", restoredPrincipal),
         ...rationalParams("paid_interest", restoredInterest),
-        status: previousStatus,
-        paid_at: previousPaidAt,
+        status: newStatus,
+        paid_at: newPaidAt,
         updated_at: nowIso(ctx),
       },
     );
@@ -1062,15 +1074,13 @@ export async function reversePayment(
       installmentNo: no,
       restoredPrincipal,
       restoredInterest,
-      restoredStatus: previousStatus,
-      restoredPaidAt: previousPaidAt,
+      restoredStatus: newStatus,
+      restoredPaidAt: newPaidAt,
     });
   }
   const contractRow = await loadContractRow(ctx, contractId);
   const nextPrincipalBalance = add(readRational(contractRow, "principal_balance"), totalPrincipalRestored);
   const nextUnearnedInterest = add(readRational(contractRow, "unearned_interest"), totalInterestRestored);
-  const events = await loadEvents(ctx, contractId);
-  const paidMap = paidLateFeeMap(events, originalEventId);
   const installmentsAfter = await loadInstallmentRows(ctx, contractId);
   const unpaidLate = await computeUnpaidLateFees(installmentsAfter, paidMap);
   const hasLate = installmentsAfter.some((row) => str(row.status) === "late");
@@ -1203,7 +1213,7 @@ export async function listDisbursements(
   );
   const requestedAgency = filters.agencyId ?? filters.agency_id ?? null;
   if (requestedAgency && ctx.agencyScopes !== undefined && !ctx.agencyScopes.includes(String(requestedAgency))) {
-    argError("Requested agency filter is outside the actor scope", { reason: "agency_scope_denied" });
+    scopeDenied("Requested agency filter is outside the actor scope", { reason: "agency_scope_denied" });
   }
   return rows
     .filter((row) => ctx.agencyScopes === undefined || ctx.agencyScopes.includes(str(row.contract_agency_id)))

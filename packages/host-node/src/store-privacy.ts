@@ -396,7 +396,7 @@ export async function submitPaymentNotice(
       ? addDaysIso(ctx.now, 90)
       : requireNonEmptyString(retentionRaw, "retentionExpiresAt", 64);
   const accountLookupTokenHash = accountNumber
-    ? sha256Text(accountNumber)
+    ? sha256Text(`sure-pf-account:${ctx.companyId}:${accountNumber}`)
     : sha256Text(`${str(contractRow?.id ?? "none")}:${idempotencyKey}`);
   const clientIpHash = hashClientIp(clientIp);
   await insertRow(ctx.tx, "pf_payment_notices", {
@@ -518,6 +518,11 @@ export async function listContactInquiries(
 ): Promise<Record<string, unknown>[]> {
   assertPfExecutionContext(ctx);
   assertAuthorized(ctx, "premium-finance:report:read");
+  if ((ctx.actorRoles ?? []).includes("pf_agent")) {
+    throw new PfError("E_PF_AUTH_DENIED", "Contact inquiries are internal only", {
+      reason: "portal_report_forbidden",
+    });
+  }
   const rows = await ctx.tx.query(
     "SELECT * FROM pf_contact_inquiries WHERE company_id = ? ORDER BY created_at DESC, id",
     [ctx.companyId],
@@ -609,9 +614,9 @@ export async function canRetirePiiKey(
   for (const spec of PII_TABLES) {
     const rows = await ctx.tx.query(
       spec.nonRedacted
-        ? `SELECT id FROM ${spec.table} WHERE company_id = ? AND pii_key_id = ? AND status <> 'redacted'`
-        : `SELECT id FROM ${spec.table} WHERE company_id = ? AND pii_key_id = ?`,
-      [ctx.companyId, keyId],
+        ? `SELECT id FROM ${spec.table} WHERE pii_key_id = ? AND status <> 'redacted'`
+        : `SELECT id FROM ${spec.table} WHERE pii_key_id = ?`,
+      [keyId],
     );
     activeRowCount += rows.length;
   }
@@ -997,7 +1002,7 @@ export async function listPaymentNotices(
   );
   const requestedAgency = filters.agencyId ?? filters.agency_id ?? null;
   if (requestedAgency && ctx.agencyScopes !== undefined && !ctx.agencyScopes.includes(String(requestedAgency))) {
-    argError("Requested agency filter is outside the actor scope", { reason: "agency_scope_denied" });
+    scopeDenied("Requested agency filter is outside the actor scope", { reason: "agency_scope_denied" });
   }
   return rows
     .filter((row) => {
@@ -1026,7 +1031,12 @@ export async function applyPaymentNotice(
   if (!row) notFound("Payment notice not found", { noticeId });
   if (!row.contract_id) argError("Payment notice has no linked contract", { field: "contractId" });
   const contractRow = await loadContractRow(ctx, str(row.contract_id));
-  if (!["received", "verified"].includes(str(row.status))) {
+  const now = nowIso(ctx);
+  const claim = await ctx.tx.execute(
+    "UPDATE pf_payment_notices SET status = 'applied', updated_at = ? WHERE id = ? AND company_id = ? AND status IN ('received', 'verified')",
+    [now, noticeId, ctx.companyId],
+  );
+  if (claim.rowCount !== 1) {
     invalidState("Payment notice is not open for application", {
       noticeId,
       reason: "invalid_payment_notice_status",
@@ -1043,11 +1053,6 @@ export async function applyPaymentNotice(
     reference: noticeId,
     idempotencyKey,
   });
-  const now = nowIso(ctx);
-  await ctx.tx.execute(
-    "UPDATE pf_payment_notices SET status = 'applied', updated_at = ? WHERE id = ? AND company_id = ?",
-    [now, noticeId, ctx.companyId],
-  );
   await insertRow(ctx.tx, "pf_submission_audit_log", {
     id: newId("aud"),
     company_id: ctx.companyId,
@@ -1078,17 +1083,17 @@ export async function rejectPaymentNotice(
   if (!row) notFound("Payment notice not found", { noticeId });
   if (row.contract_id) await loadContractRow(ctx, str(row.contract_id));
   else if (ctx.agencyScopes !== undefined) scopeDenied("Payment notice is outside agency scope", { reason: "agency_scope_denied" });
-  if (!["received", "verified"].includes(str(row.status))) {
+  const now = nowIso(ctx);
+  const claim = await ctx.tx.execute(
+    "UPDATE pf_payment_notices SET status = 'rejected', updated_at = ? WHERE id = ? AND company_id = ? AND status IN ('received', 'verified')",
+    [now, noticeId, ctx.companyId],
+  );
+  if (claim.rowCount !== 1) {
     invalidState("Payment notice is not open for rejection", {
       noticeId,
       reason: "invalid_payment_notice_status",
     });
   }
-  const now = nowIso(ctx);
-  await ctx.tx.execute(
-    "UPDATE pf_payment_notices SET status = 'rejected', updated_at = ? WHERE id = ? AND company_id = ?",
-    [now, noticeId, ctx.companyId],
-  );
   await insertRow(ctx.tx, "pf_submission_audit_log", {
     id: newId("aud"),
     company_id: ctx.companyId,

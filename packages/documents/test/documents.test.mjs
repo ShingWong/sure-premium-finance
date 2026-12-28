@@ -146,6 +146,27 @@ test("portfolio, aging and disbursement reports render json/html/csv", () => {
   }
 });
 
+
+test("long Agreement notice preserves all disclosure lines and Power of Attorney", () => {
+  const longSnapshot = snapshot();
+  longSnapshot.jurisdictionNotice = Array.from(
+    { length: 14 },
+    (_, index) => `STATUTORY-DISCLOSURE-${index + 1}: ` + "Notice text for premium finance disclosure requirements. ".repeat(2),
+  ).join(" ") + " FINAL-DISCLOSURE-END";
+  longSnapshot.installments = Array.from({ length: 12 }, (_, index) => ({
+    installmentNo: index + 1,
+    dueDate: `2026-${String((index % 12) + 1).padStart(2, "0")}-15`,
+    scheduledPrincipal: "83.33",
+    scheduledInterest: "8.00",
+    scheduledTotal: "91.33",
+  }));
+  const result = renderNoticeFromSnapshot("agreement", TEMPLATE_VERSION, longSnapshot);
+  assert.ok(result.html.includes("Power of Attorney"));
+  assert.ok(result.html.includes("FINAL-DISCLOSURE-END"));
+  assert.ok(result.html.includes("STATUTORY-DISCLOSURE-1"));
+  assert.ok(result.html.includes("STATUTORY-DISCLOSURE-14"));
+});
+
 test("document and report render benchmark (report-only)", () => {
   const inputs = NOTICE_TYPES.map((type) => ({ type, snap: snapshot() }));
   const reportInput = {

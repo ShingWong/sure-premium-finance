@@ -5,7 +5,9 @@ import { createHash } from "node:crypto";
 import { PfError } from "@shing.wong/sure-premium-finance-model";
 import {
   add,
+  assertBoundedRational,
   formatRationalDecimal,
+  normalizeRational,
   parseDecimalToRational,
   rational,
   serializeCanonicalJson,
@@ -47,8 +49,16 @@ function asArray(value: unknown): JsonRecord[] {
 function toRat(value: unknown): Rational {
   if (value && typeof value === "object") {
     const record = value as { num?: unknown; denom?: unknown };
-    if (typeof record.num === "bigint" && typeof record.denom === "bigint") {
-      return { num: record.num, denom: record.denom };
+    if (
+      (typeof record.num === "bigint" || typeof record.num === "string") &&
+      (typeof record.denom === "bigint" || typeof record.denom === "string")
+    ) {
+      const raw = {
+        num: typeof record.num === "bigint" ? record.num : BigInt(String(record.num)),
+        denom: typeof record.denom === "bigint" ? record.denom : BigInt(String(record.denom)),
+      };
+      assertBoundedRational(raw, "reportRational");
+      return normalizeRational(raw);
     }
   }
   if (typeof value === "string" && value.trim().length > 0) {
@@ -59,7 +69,11 @@ function toRat(value: unknown): Rational {
     }
   }
   if (typeof value === "number" && Number.isFinite(value)) {
-    return rational(BigInt(Math.round(value * 100)), 100n);
+    try {
+      return parseDecimalToRational(String(value));
+    } catch {
+      return rational(0n);
+    }
   }
   return rational(0n);
 }

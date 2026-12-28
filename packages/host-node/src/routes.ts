@@ -456,7 +456,7 @@ export function createRoutes(ports: any = {}): Record<string, Handler> {
       }),
       201,
     );
-  });
+  }, { strict: true });
   add(
     "POST /contracts/:id/payments/:eventId/reverse",
     "premium-finance:payment:reverse",
@@ -486,14 +486,14 @@ export function createRoutes(ports: any = {}): Record<string, Handler> {
           : {}),
       }),
     );
-  });
+  }, { strict: true });
 
   add("GET /disbursements", "premium-finance:disbursement:read", async ({ req, ctx }) =>
     ok({ disbursements: await listDisbursements(ctx, queryOf(req)) }));
   add("POST /disbursements", "premium-finance:disbursement:pay", async ({ req, ctx }) =>
     ok(single("disbursement", await createDisbursement(ctx, bodyOf(req))), 201));
   add("POST /disbursements/:id/approve", "premium-finance:disbursement:pay", async ({ req, ctx, params }) =>
-    ok(single("disbursement", await approveDisbursement(ctx, { ...bodyOf(req), disbursementId: params.id }))));
+    ok(single("disbursement", await approveDisbursement(ctx, { ...bodyOf(req), disbursementId: params.id }))), { strict: true });
   add(
     "POST /disbursements/:id/pay",
     "premium-finance:disbursement:pay",
@@ -512,7 +512,7 @@ export function createRoutes(ports: any = {}): Record<string, Handler> {
     { requireMfa: true, strict: true },
   );
   add("POST /disbursements/:id/void", "premium-finance:disbursement:pay", async ({ req, ctx, params }) =>
-    ok(single("disbursement", await voidDisbursement(ctx, { ...bodyOf(req), disbursementId: params.id }))));
+    ok(single("disbursement", await voidDisbursement(ctx, { ...bodyOf(req), disbursementId: params.id }))), { strict: true });
 
   add("GET /contracts/:id/ach-authorizations", "premium-finance:payment:read", async ({ ctx, params }) =>
     ok({ achAuthorizations: await listAchAuthorizations(ctx, params.id) }));
@@ -527,7 +527,7 @@ export function createRoutes(ports: any = {}): Record<string, Handler> {
   add("GET /payment-notices", "premium-finance:payment:read", async ({ req, ctx }) =>
     ok({ paymentNotices: await listPaymentNotices(ctx, queryOf(req)) }));
   add("POST /payment-notices/:id/apply", "premium-finance:payment:post", async ({ req, ctx, params }) =>
-    ok(await applyPaymentNotice(ctx, params.id, bodyOf(req))));
+    ok(await applyPaymentNotice(ctx, params.id, bodyOf(req))), { strict: true });
   add("POST /payment-notices/:id/reject", "premium-finance:payment:post", async ({ req, ctx, params }) =>
     ok(single("paymentNotice", await rejectPaymentNotice(ctx, params.id, bodyOf(req)))));
 
@@ -634,23 +634,21 @@ export function createPublicRoutes(ports: any = {}): Record<string, (req: any, p
       return { status: 201, data: { ...inquiry, inquiry } };
     },
     "GET /legal/terms": async (req: any, portsArg?: any) => {
-      const query = queryOf(req);
       const companyName = String(
-        portsArg?.companyName ?? publicPorts.companyName ?? req.companyName ?? query.companyName ?? "Premium Finance Company",
+        portsArg?.companyName ?? publicPorts.companyName ?? "Premium Finance Company",
       );
       const supportEmail = String(
-        portsArg?.supportEmail ?? publicPorts.supportEmail ?? req.supportEmail ?? query.supportEmail ?? DEFAULT_SUPPORT_EMAIL,
+        portsArg?.supportEmail ?? publicPorts.supportEmail ?? DEFAULT_SUPPORT_EMAIL,
       );
       const content = `<h1>${escapeHtml(companyName)} — Premium Finance Terms</h1><p>Statutory premium finance disclosures apply. Contact ${escapeHtml(supportEmail)}.</p>`;
       return { status: 200, data: { legal: "terms", companyName, supportEmail, content } };
     },
     "GET /legal/privacy": async (req: any, portsArg?: any) => {
-      const query = queryOf(req);
       const companyName = String(
-        portsArg?.companyName ?? publicPorts.companyName ?? req.companyName ?? query.companyName ?? "Premium Finance Company",
+        portsArg?.companyName ?? publicPorts.companyName ?? "Premium Finance Company",
       );
       const supportEmail = String(
-        portsArg?.supportEmail ?? publicPorts.supportEmail ?? req.supportEmail ?? query.supportEmail ?? DEFAULT_SUPPORT_EMAIL,
+        portsArg?.supportEmail ?? publicPorts.supportEmail ?? DEFAULT_SUPPORT_EMAIL,
       );
       const content = `<h1>${escapeHtml(companyName)} — Privacy Notice</h1><p>Payment and contact submissions are encrypted and retained for limited periods. Contact ${escapeHtml(supportEmail)}.</p>`;
       return { status: 200, data: { legal: "privacy", companyName, supportEmail, content } };

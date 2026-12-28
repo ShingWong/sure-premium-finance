@@ -424,7 +424,7 @@ for (const engine of ENGINES) {
       );
       assert.equal(notice.status, "received");
       assert.equal(notice.accountLast4, "1012");
-      assert.equal(notice.accountLookupTokenHash, sha256("987654321012"));
+      assert.equal(notice.accountLookupTokenHash, sha256(`sure-pf-account:${companyId}:987654321012`));
       const rawNotice = await driver.query("SELECT * FROM pf_payment_notices WHERE id = ?", [notice.id]);
       assert.ok(String(rawNotice[0].routing_enc).startsWith("v2:k1:"));
       assert.ok(String(rawNotice[0].account_enc).startsWith("v2:k1:"));
