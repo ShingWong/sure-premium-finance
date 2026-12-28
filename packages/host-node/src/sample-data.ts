@@ -232,37 +232,36 @@ async function writeDemoMetadata(tx: PfStoreTransaction): Promise<void> {
   }
 }
 
-function isMissingDemoMetadataTable(error: unknown): boolean {
-  const record = error as { code?: unknown; message?: unknown } | null;
-  const code = String(record?.code ?? "");
-  const message = String(record?.message ?? "");
-  if (code === "42P01") return true;
-  return /no such table:\s*pf_demo_metadata|relation "pf_demo_metadata" does not exist|table \"?pf_demo_metadata\"? does not exist/i.test(message);
-}
-
 export async function readDemoMarker(
   db: PfStoreTransaction | PfStoreDriver,
 ): Promise<DemoMarkerState> {
-  try {
+  const engine = String(db.engineName ?? "sqlite").toLowerCase();
+  let tableExists = false;
+  if (engine === "postgres") {
+    const rows = await db.query("SELECT to_regclass('pf_demo_metadata') AS tbl");
+    tableExists = rows[0]?.tbl !== null && rows[0]?.tbl !== undefined;
+  } else {
     const rows = await db.query(
-      "SELECT key, value FROM pf_demo_metadata WHERE key IN (?, ?)",
-      [DEMO_MARKER_KEY, "company_id"],
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pf_demo_metadata'",
     );
-    const values = new Map<string, string>();
-    for (const row of rows) values.set(str(row.key), str(row.value));
-    const demoMarker = values.get(DEMO_MARKER_KEY) ?? null;
-    const companyId = values.get("company_id") ?? null;
-    return {
-      marked: demoMarker === DEMO_MARKER_VALUE && companyId === PELICAN_COMPANY_ID,
-      demoMarker,
-      companyId,
-    };
-  } catch (error) {
-    if (isMissingDemoMetadataTable(error)) {
-      return { marked: false, demoMarker: null, companyId: null };
-    }
-    throw error;
+    tableExists = rows.length > 0;
   }
+  if (!tableExists) {
+    return { marked: false, demoMarker: null, companyId: null };
+  }
+  const rows = await db.query(
+    "SELECT key, value FROM pf_demo_metadata WHERE key IN (?, ?)",
+    [DEMO_MARKER_KEY, "company_id"],
+  );
+  const values = new Map<string, string>();
+  for (const row of rows) values.set(str(row.key), str(row.value));
+  const demoMarker = values.get(DEMO_MARKER_KEY) ?? null;
+  const companyId = values.get("company_id") ?? null;
+  return {
+    marked: demoMarker === DEMO_MARKER_VALUE && companyId === PELICAN_COMPANY_ID,
+    demoMarker,
+    companyId,
+  };
 }
 
 /**

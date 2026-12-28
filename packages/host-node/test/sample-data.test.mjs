@@ -186,6 +186,26 @@ for (const engine of ENGINES) {
   });
 }
 
+for (const engine of ENGINES) {
+  test(`seedPelicanSampleData initDemo directly seeds a fresh empty DB without a prior marker table (${engine})`, async (t) => {
+    await withEngine(engine, t, async (driver) => {
+      const vault = new PfPiiVault({
+        keys: { k1: "direct-init-demo-key" },
+        primaryKeyId: "k1",
+      });
+      const summary = await seedPelicanSampleData(driver, { initDemo: true, vault });
+      assert.equal(summary.companyId, "demo-pelican-pf");
+      assert.equal(summary.contracts, 28);
+      assert.deepEqual(summary.byJurisdiction, { "US-FL": 6, "US-LA": 10, "US-MS": 6, "US-TX": 6 });
+      const markerRows = await driver.query("SELECT key, value FROM pf_demo_metadata ORDER BY key");
+      assert.deepEqual(markerRows.map((row) => [row.key, row.value]), [
+        ["company_id", "demo-pelican-pf"],
+        ["demo_marker", "sure-pf-demo-v1"],
+      ]);
+    });
+  });
+}
+
 test("Stage 2 P2 cleanups: malformed rational strings and mixed-role contact inquiry access", async (t) => {
   assert.throws(
     () => asRational({ num: "not-a-number", denom: "1" }, "amount"),
