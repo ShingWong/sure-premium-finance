@@ -1,0 +1,530 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial
+// Project Sure — dual-mode premium finance CLI (--agent JSON envelope + human).
+
+import { readFileSync } from "node:fs";
+import {
+  calculateQuote,
+  parseDecimalToRational,
+  rational,
+  type Rational,
+} from "@shing.wong/sure-premium-finance-rules";
+
+class CliError extends Error {
+  readonly code: string;
+  readonly exitCode: number;
+  readonly details?: unknown;
+  constructor(code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = "CliError";
+    this.code = code;
+    this.exitCode = code === "E_PF_CLI_ARGS" ? 2 : 1;
+    if (details !== undefined) this.details = details;
+  }
+}
+
+function normalizeCliError(error: unknown, fallbackCode: string, fallbackMessage: string) {
+  if (error && typeof error === "object") {
+    const record = error as { code?: unknown; message?: unknown; exitCode?: unknown; details?: unknown };
+    if (typeof record.code === "string" && typeof record.exitCode === "number") {
+      return {
+        code: record.code,
+        message: typeof record.message === "string" ? record.message : fallbackMessage,
+        details: record.details,
+        exitCode: record.exitCode,
+      };
+    }
+  }
+  return {
+    code: fallbackCode,
+    message: error instanceof Error ? error.message : fallbackMessage,
+    details: undefined,
+    exitCode: fallbackCode === "E_PF_CLI_ARGS" ? 2 : 1,
+  };
+}
+
+export const CLI_LICENSE_TEXT = [
+  "License: AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "MIT SDK notice: uses MIT-licensed @shing.wong/sure-document, @shing.wong/sure-store, @shing.wong/sure-state, and @shing.wong/sure-worm SDK components.",
+  "Corresponding Source: https://github.com/ShingWong/sure-premium-finance",
+].join("\n");
+
+interface ParsedArgs {
+  readonly flags: Map<string, string | boolean>;
+  readonly positional: string[];
+}
+
+const VALUE_FLAGS = new Set([
+  "db",
+  "company",
+  "actor",
+  "role",
+  "agency-scope",
+  "idempotency-key",
+  "input",
+  "input-file",
+  "format",
+  "target-key-id",
+  "targetKeyId",
+  "as-of",
+  "asOfIso",
+  "payoff-date",
+  "payoffDate",
+  "effective-date",
+  "effectiveDate",
+  "cancellation-date",
+  "cancellationDate",
+  "cancellation-fee",
+  "cancellationFee",
+  "expected-version",
+  "expectedVersion",
+  "installment-no",
+  "installmentNo",
+  "notice-type",
+  "noticeType",
+  "contract-id",
+  "contractId",
+  "quote-id",
+  "quoteId",
+  "disbursement-id",
+  "disbursementId",
+  "reference",
+  "reason",
+  "amount",
+  "method",
+  "payment-method",
+  "disbursement-method",
+  "scheduled-date",
+  "paid-at",
+  "funded-at",
+  "engine",
+  "schema",
+  "pg-url",
+]);
+
+const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help"]);
+
+function parseArgs(argv: readonly string[]): ParsedArgs {
+  const flags = new Map<string, string | boolean>();
+  const positional: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg.startsWith("--")) {
+      const raw = arg.slice(2);
+      const eq = raw.indexOf("=");
+      if (eq >= 0) {
+        const key = raw.slice(0, eq);
+        const value = raw.slice(eq + 1);
+        flags.set(key, BOOLEAN_FLAGS.has(key) ? value !== "false" : value);
+        continue;
+      }
+      if (BOOLEAN_FLAGS.has(raw) || !VALUE_FLAGS.has(raw)) {
+        if (BOOLEAN_FLAGS.has(raw)) {
+          flags.set(raw, true);
+        } else if (index + 1 < argv.length && !argv[index + 1]!.startsWith("--")) {
+          flags.set(raw, argv[++index]!);
+        } else {
+          flags.set(raw, true);
+        }
+      } else {
+        const value = argv[++index];
+        if (value === undefined) throw new CliError("E_PF_CLI_ARGS", `Missing value for --${raw}`, { flag: raw });
+        flags.set(raw, value);
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { flags, positional };
+}
+
+function flagString(args: ParsedArgs, ...names: string[]): string | undefined {
+  for (const name of names) {
+    const value = args.flags.get(name);
+    if (typeof value === "string") return value;
+  }
+  return undefined;
+}
+
+function flagBool(args: ParsedArgs, name: string): boolean {
+  const value = args.flags.get(name);
+  return value === true || value === "true" || value === "1";
+}
+
+const RATIONAL_KEYS = new Set([
+  "grossPremium",
+  "downPayment",
+  "requestedAnnualRate",
+  "originationFee",
+  "taxableObligation",
+  "amount",
+  "cancellationFee",
+  "refundDeMinimis",
+  "surplusRefundDeMinimis",
+  "maxAnnualRate",
+  "originationFeeCap",
+  "delinquencyPercentRate",
+  "delinquencyMinFlat",
+  "delinquencyPersonalMaxFlat",
+  "delinquencyCommercialMaxFlat",
+  "cancellationFeeCap",
+  "nsfFeeCap",
+  "commercialMaxAnnualRate",
+]);
+
+function toRationalValue(value: unknown): Rational {
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (record.num !== undefined && record.denom !== undefined) {
+      return rational(BigInt(String(record.num)), BigInt(String(record.denom)));
+    }
+  }
+  if (typeof value === "string") return parseDecimalToRational(value.trim());
+  if (typeof value === "number" && Number.isFinite(value)) return parseDecimalToRational(String(value));
+  throw new CliError("E_PF_CLI_ARGS", "Expected decimal or rational value", { reason: "invalid_rational_input" });
+}
+
+function normalizeInput(value: unknown, key?: string): unknown {
+  if (key && RATIONAL_KEYS.has(key)) {
+    if (value === null || value === undefined) return value;
+    return toRationalValue(value);
+  }
+  if (Array.isArray(value)) return value.map((entry) => normalizeInput(entry));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [entryKey, entryValue] of Object.entries(value as Record<string, unknown>)) {
+      out[entryKey] = normalizeInput(entryValue, entryKey);
+    }
+    return out;
+  }
+  return value;
+}
+
+function flagKeyToCamel(key: string): string {
+  return key.replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+function parseFlagValue(value: string): unknown {
+  const trimmed = value.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (/^-?\d+$/.test(trimmed)) return Number(trimmed);
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function collectInput(args: ParsedArgs, skipFlags: readonly string[] = []): Record<string, any> {
+  const base: Record<string, any> = {};
+  const inline = flagString(args, "input");
+  const inputFile = flagString(args, "input-file");
+  try {
+    if (inputFile) {
+      const parsed = JSON.parse(readFileSync(inputFile, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) Object.assign(base, parsed);
+    } else if (inline) {
+      const parsed = inline.startsWith("@")
+        ? JSON.parse(readFileSync(inline.slice(1), "utf8"))
+        : JSON.parse(inline);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) Object.assign(base, parsed);
+    }
+  } catch (error) {
+    throw new CliError("E_PF_CLI_ARGS", "Invalid JSON input", {
+      reason: "invalid_json",
+      detail: error instanceof Error ? error.message.slice(0, 120) : "parse error",
+    });
+  }
+  const skip = new Set([
+    "db",
+    "company",
+    "actor",
+    "role",
+    "agency-scope",
+    "mfa",
+    "idempotency-key",
+    "agent",
+    "license",
+    "help",
+    "input",
+    "input-file",
+    ...skipFlags,
+  ]);
+  for (const [key, value] of args.flags.entries()) {
+    if (skip.has(key) || typeof value === "boolean") continue;
+    const camel = flagKeyToCamel(key);
+    if (base[camel] === undefined) base[camel] = parseFlagValue(value);
+  }
+  return normalizeInput(base) as Record<string, any>;
+}
+
+async function openDriver(args: ParsedArgs, host: any): Promise<any> {
+  const engine = flagString(args, "engine") ?? "sqlite";
+  if (engine === "sqlite") return host.createSqlitePfStoreDriver(flagString(args, "db") ?? ":memory:");
+  if (engine === "turso") return host.createTursoPfStoreDriver(flagString(args, "db") ?? ":memory:");
+  if (engine === "postgres") {
+    const options: Record<string, string> = {};
+    const pgUrl = flagString(args, "pg-url");
+    const schema = flagString(args, "schema");
+    if (pgUrl) options.connectionString = pgUrl;
+    if (schema) options.schema = schema;
+    return host.createPostgresPfStoreDriver(options);
+  }
+  throw new CliError("E_PF_CLI_ARGS", `Unsupported engine ${engine}`, { field: "engine" });
+}
+
+function buildContext(args: ParsedArgs, tx: any, host: any): any {
+  const companyId = flagString(args, "company");
+  if (!companyId) {
+    throw new CliError("E_PF_CLI_ARGS", "--company is required", { field: "company", reason: "missing_company" });
+  }
+  const roleText = flagString(args, "role");
+  const roles = roleText
+    ? roleText.split(",").map((entry) => entry.trim()).filter(Boolean)
+    : undefined;
+  const scopeText = flagString(args, "agency-scope");
+  const scopes = scopeText
+    ? scopeText.split(",").map((entry) => entry.trim()).filter(Boolean)
+    : undefined;
+  const mfa = flagBool(args, "mfa");
+  const idempotencyKey = flagString(args, "idempotency-key");
+  return host.createPfExecutionContext(tx, {
+    companyId,
+    actorId: flagString(args, "actor") ?? "cli",
+    ...(roles !== undefined ? { actorRoles: roles } : {}),
+    ...(scopes !== undefined ? { agencyScopes: scopes } : {}),
+    mfaVerifiedAt: mfa ? new Date().toISOString() : null,
+    ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+    operationId: `cli:${process.pid}`,
+    now: new Date(),
+  });
+}
+
+async function run(args: ParsedArgs): Promise<unknown> {
+  if (flagBool(args, "license")) {
+    return { license: "AGPL-3.0-or-later OR LicenseRef-Commercial", text: CLI_LICENSE_TEXT };
+  }
+  const [command, subcommand] = args.positional;
+  if (!command) {
+    throw new CliError("E_PF_CLI_ARGS", "A command is required (use --license for license notice)", {
+      reason: "missing_command",
+    });
+  }
+  if (command === "schema" && subcommand === "apply") {
+    const { applyPfSchema } = await import("@shing.wong/sure-premium-finance-model");
+    const host = await import("@shing.wong/sure-premium-finance-host-node");
+    const driver = await openDriver(args, host);
+    try {
+      const result = await applyPfSchema(driver);
+      return { schemaVersion: result.schemaVersion, tables: result.tables, engine: result.engine, statements: result.statements.length };
+    } finally {
+      await driver.close();
+    }
+  }
+  if (command === "quote" && subcommand === "calc") {
+    const input = collectInput(args);
+    return calculateQuote(input as never);
+  }
+  const host = await import("@shing.wong/sure-premium-finance-host-node");
+  const driver = await openDriver(args, host);
+  try {
+    return await driver.withTransaction(async (tx: any) => {
+      const ctx = buildContext(args, tx, host);
+      if (command === "quote" && subcommand === "create") {
+        const input = collectInput(args);
+        return host.createQuote(ctx, {
+          ...input,
+          ...(flagString(args, "agency-scope") && !input.agencyId
+            ? { agencyId: flagString(args, "agency-scope")!.split(",")[0] }
+            : {}),
+        });
+      }
+      if (command === "contract") {
+        if (subcommand === "create") return host.createContract(ctx, collectInput(args));
+        if (subcommand === "convert") {
+          const quoteId = args.positional[2] ?? flagString(args, "quote-id", "quoteId");
+          if (!quoteId) throw new CliError("E_PF_CLI_ARGS", "quoteId is required", { field: "quoteId" });
+          return host.convertQuoteToContract(ctx, { ...collectInput(args), quoteId });
+        }
+        if (subcommand === "submit") {
+          const contractId = args.positional[2] ?? flagString(args, "contract-id", "contractId");
+          const version = flagString(args, "expected-version", "expectedVersion");
+          if (!contractId || !version) {
+            throw new CliError("E_PF_CLI_ARGS", "contract submit requires contractId and --expected-version");
+          }
+          return host.submitContractForFunding(ctx, contractId, Number(version));
+        }
+        if (subcommand === "fund") {
+          const contractId = args.positional[2] ?? flagString(args, "contract-id", "contractId");
+          if (!contractId) throw new CliError("E_PF_CLI_ARGS", "contractId is required");
+          return host.fundContract(ctx, { ...collectInput(args), contractId });
+        }
+        if (subcommand === "cancel") {
+          const contractId = args.positional[2] ?? flagString(args, "contract-id", "contractId");
+          if (!contractId) throw new CliError("E_PF_CLI_ARGS", "contractId is required");
+          return host.cancelContract(ctx, { ...collectInput(args), contractId });
+        }
+        if (subcommand === "payoff") {
+          const contractId = args.positional[2] ?? flagString(args, "contract-id", "contractId");
+          if (!contractId) throw new CliError("E_PF_CLI_ARGS", "contractId is required");
+          return host.calculateServicingPayoff(ctx, {
+            ...collectInput(args),
+            contractId,
+            payoffDate:
+              flagString(args, "payoff-date", "payoffDate") ?? new Date().toISOString().slice(0, 10),
+          });
+        }
+        if (subcommand === "get") {
+          const contractId = args.positional[2] ?? flagString(args, "contract-id", "contractId");
+          if (!contractId) throw new CliError("E_PF_CLI_ARGS", "contractId is required");
+          return host.getContract(ctx, contractId);
+        }
+        if (subcommand === "list") return host.listContracts(ctx, collectInput(args));
+      }
+      if (command === "payment") {
+        const contractId = args.positional[2] ?? flagString(args, "contract-id", "contractId");
+        if (!contractId) throw new CliError("E_PF_CLI_ARGS", "contractId is required");
+        if (subcommand === "post") return host.postPayment(ctx, { ...collectInput(args), contractId });
+        if (subcommand === "reverse") {
+          const eventId = args.positional[3] ?? flagString(args, "event-id", "eventId");
+          if (!eventId) throw new CliError("E_PF_CLI_ARGS", "original event id is required");
+          return host.reversePayment(ctx, { ...collectInput(args), contractId, originalEventId: eventId });
+        }
+      }
+      if (command === "disbursement") {
+        if (subcommand === "list") return host.listDisbursements(ctx, collectInput(args));
+        const disbursementId =
+          args.positional[2] ?? flagString(args, "disbursement-id", "disbursementId");
+        if (!disbursementId) throw new CliError("E_PF_CLI_ARGS", "disbursementId is required");
+        if (subcommand === "approve") {
+          return host.approveDisbursement(ctx, { ...collectInput(args), disbursementId });
+        }
+        if (subcommand === "pay") {
+          return host.payDisbursement(ctx, { ...collectInput(args), disbursementId });
+        }
+        if (subcommand === "void") {
+          return host.voidDisbursement(ctx, { ...collectInput(args), disbursementId });
+        }
+      }
+      if (command === "notice") {
+        const contractId = args.positional[2] ?? flagString(args, "contract-id", "contractId");
+        if (subcommand === "issue") {
+          if (!contractId) throw new CliError("E_PF_CLI_ARGS", "contractId is required");
+          return host.issueNotice(ctx, { ...collectInput(args), contractId });
+        }
+        if (subcommand === "render") {
+          const noticeId = args.positional[2] ?? flagString(args, "notice-id", "noticeId");
+          if (!noticeId) throw new CliError("E_PF_CLI_ARGS", "noticeId is required");
+          return host.renderStoredNotice(ctx, noticeId);
+        }
+      }
+      if (command === "report") {
+        const type = subcommand;
+        if (!type) throw new CliError("E_PF_CLI_ARGS", "report type is required");
+        const format = flagString(args, "format") ?? "json";
+        const routes = host.createRoutes({});
+        const req = {
+          executionContext: ctx,
+          roles: ctx.actorRoles ?? [],
+          companyId: ctx.companyId,
+          actorId: ctx.actorId,
+          mfaState: ctx.mfaVerifiedAt ? { verified: true } : { verified: false },
+          query: {
+            format,
+            ...(flagString(args, "as-of", "asOfIso") ? { asOfDate: flagString(args, "as-of", "asOfIso") } : {}),
+            ...(flagString(args, "agency-scope") ? { agencyId: flagString(args, "agency-scope")!.split(",")[0] } : {}),
+          },
+          params: { type: `premium-finance:${type}` },
+          method: "GET",
+          subPath: `/reports/premium-finance:${type}`,
+        };
+        const result = await host.invokePfRoute(routes, "GET", `/reports/premium-finance:${type}`, req, {});
+        return result?.data?.report ?? result?.data;
+      }
+      if (command === "pii" && subcommand === "rotate") {
+        const targetKeyId = flagString(args, "target-key-id", "targetKeyId") ?? args.positional[2];
+        if (!targetKeyId) throw new CliError("E_PF_CLI_ARGS", "target key id is required");
+        return host.rotatePiiKeys(ctx, { targetKeyId });
+      }
+      if (command === "retention" && subcommand === "redact") {
+        const asOfIso =
+          flagString(args, "as-of", "asOfIso") ?? args.positional[2] ?? new Date().toISOString();
+        return host.redactExpiredSubmissions(ctx, asOfIso);
+      }
+      throw new CliError("E_PF_CLI_ARGS", `Unknown command: ${command} ${subcommand ?? ""}`.trim(), {
+        reason: "unknown_command",
+      });
+    });
+  } finally {
+    await driver.close();
+  }
+}
+
+function printHuman(result: unknown): void {
+  if (result && typeof result === "object") {
+    const record = result as Record<string, unknown>;
+    if (typeof record.html === "string") {
+      process.stdout.write(record.html + "\n");
+      return;
+    }
+    if (typeof record.content === "string") {
+      process.stdout.write(record.content + (record.content.endsWith("\n") ? "" : "\n"));
+      return;
+    }
+  }
+  process.stdout.write(
+    JSON.stringify(result, (_key, value) => (typeof value === "bigint" ? value.toString() : value), 2) + "\n",
+  );
+}
+
+async function main(): Promise<void> {
+  let args: ParsedArgs;
+  try {
+    args = parseArgs(process.argv.slice(2));
+  } catch (error) {
+    const pf = normalizeCliError(error, "E_PF_CLI_ARGS", "Invalid CLI arguments");
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: pf.code, message: pf.message, details: pf.details } }) + "\n");
+    process.exitCode = pf.exitCode;
+    return;
+  }
+  if (flagBool(args, "help")) {
+    process.stdout.write(
+      "Usage: pf [--db path] [--company id] [--actor id] [--role role] [--agency-scope id] [--mfa] [--idempotency-key key] [--agent] [--license] <command> ...\n",
+    );
+    return;
+  }
+  const agent = flagBool(args, "agent");
+  if (flagBool(args, "license") && !agent) {
+    process.stdout.write(CLI_LICENSE_TEXT + "\n");
+    return;
+  }
+  try {
+    const result = await run(args);
+    if (agent) {
+      process.stdout.write(JSON.stringify({ ok: true, data: result }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
+    } else {
+      printHuman(result);
+    }
+  } catch (error) {
+    const pf = normalizeCliError(error, "E_PF_INTERNAL", "Unexpected CLI failure");
+    if (agent) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: { code: pf.code, message: pf.message, details: pf.details },
+        }) + "\n",
+      );
+    } else {
+      process.stderr.write(`${pf.code}: ${pf.message}\n`);
+    }
+    process.exitCode = pf.exitCode;
+  }
+}
+
+if (process.argv[1] && process.argv[1].endsWith("cli.js")) {
+  await main();
+}

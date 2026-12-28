@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial -->
 # Project Sure — `sure-premium-finance`
 
-**Status:** Track 2 / Stage 1 — statutory source registry, exact-rational engine and certified APR for the clean-room, dual-licensed premium finance vertical.
+**Status:** Track 2 / Stage 2 — statutory rules, certified APR, versioned notices/reports, transactional servicing host and dual-mode CLI for the clean-room, dual-licensed premium finance vertical.
 
 `sure-premium-finance` is an insurance premium finance vertical built as a clean-room Sure modular vertical. It is designed to run in either host mode:
 
@@ -17,6 +17,13 @@ Stage 0 delivered the repository foundation:
 - Stable `E_PF_*` error catalog with HTTP statuses and CLI exit codes.
 - Generic vertical manifest metadata skeleton for `premium-finance` with explicit RBAC actions and public/API route declarations.
 - Dual licensing (`AGPL-3.0-or-later OR LicenseRef-Commercial`), security gate, docs verification and CI workflows.
+
+Stage 2 adds the servicing host, statutory document/report package and dual-mode CLI:
+
+- `packages/documents` (`@shing.wong/sure-premium-finance-documents`): six versioned statutory notice templates with immutable `rendered_sha256` re-rendering, plus portfolio/aging/disbursement reports in JSON, HTML and sanitized CSV.
+- `packages/host-node` (`@shing.wong/sure-premium-finance-host-node`): transaction-scoped SQLite/Turso/PostgreSQL driver, servicing store and reconciled payment allocation/payoffs, carrier disbursements, `v2` AES-256-GCM PII vault with rotation/retirement, paired PAN guard, ACH authorization, retention redaction, full `SureVerticalManifest` routes and checked capability ports.
+- `packages/cli` (`@shing.wong/sure-premium-finance-cli`): `pf` binary with strict `--agent` JSON envelope, human mode, exit codes, `--license`, and report/notice/PII/retention commands.
+- Security and CLI references: [docs/ACH-SECURITY.md](docs/ACH-SECURITY.md), [docs/CLI.md](docs/CLI.md).
 
 Stage 1 adds the pure calculation package `@shing.wong/sure-premium-finance-rules`:
 
@@ -34,6 +41,18 @@ packages/model/        @shing.wong/sure-premium-finance-model
   src/ddl.ts           SQLite / Turso / PostgreSQL DDL renderer + applyPfSchema
   src/errors.ts        E_PF_* catalog and PfError
   src/manifest-meta.ts manifest skeleton metadata (ID, RBAC, routes, reports)
+packages/documents/    @shing.wong/sure-premium-finance-documents
+  src/notices.ts       versioned statutory notice templates + immutable snapshots
+  src/reports.ts       portfolio, aging and disbursement reports
+  src/csv.ts           formula-injection-safe CSV projection
+packages/host-node/    @shing.wong/sure-premium-finance-host-node
+  src/driver.ts        SQLite/Turso/PostgreSQL transaction-scoped driver
+  src/store-*.ts       reference data, contracts, payments, PII/ACH/notices
+  src/pii-vault.ts     v2 AES-256-GCM PII sealing and key rotation
+  src/pan-guard.ts     paired field + Luhn/IIN PAN guard and ABA validator
+  src/routes.ts        full authenticated/public route tables + disable blockers
+packages/cli/          @shing.wong/sure-premium-finance-cli
+  src/cli.ts           pf agent/human CLI
 packages/rules/        @shing.wong/sure-premium-finance-rules
   src/rational.ts      canonical exact-rational BigInt arithmetic
   src/validation.ts    bounded input-domain and money-cent validators
@@ -63,7 +82,7 @@ CI runs the same gates on Node 22 with PostgreSQL 16, plus the pinned `sure-ci-g
 
 ## Licensing
 
-Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md), and [docs/ERRORS.md](docs/ERRORS.md).
+Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md), [docs/ACH-SECURITY.md](docs/ACH-SECURITY.md), [docs/CLI.md](docs/CLI.md), and [docs/ERRORS.md](docs/ERRORS.md).
 
 ## Clean-Room Security Posture
 

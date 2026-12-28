@@ -67,8 +67,24 @@ export const PF_RBAC: PfRbacPolicy = Object.freeze({
       audience: "internal" as const,
       actions: PF_ACTIONS,
       unscopedInternal: true,
-      sodPairs: Object.freeze([]),
-      mfaStepUpActions: Object.freeze([]),
+      sodPairs: Object.freeze([
+        Object.freeze([
+          "premium-finance:contract:write",
+          "premium-finance:contract:fund",
+        ] as const),
+        Object.freeze([
+          "premium-finance:payment:post",
+          "premium-finance:payment:reverse",
+        ] as const),
+      ]),
+      mfaStepUpActions: Object.freeze([
+        "premium-finance:contract:fund",
+        "premium-finance:contract:cancel",
+        "premium-finance:payment:reverse",
+        "premium-finance:disbursement:pay",
+        "premium-finance:config:approve",
+        "premium-finance:admin:manage",
+      ]),
     }),
     Object.freeze({
       id: "pf_underwriter",
@@ -109,8 +125,22 @@ export const PF_RBAC: PfRbacPolicy = Object.freeze({
         "premium-finance:report:read",
       ]),
       unscopedInternal: true,
-      sodPairs: Object.freeze([]),
-      mfaStepUpActions: Object.freeze([]),
+      sodPairs: Object.freeze([
+        Object.freeze([
+          "premium-finance:contract:write",
+          "premium-finance:contract:fund",
+        ] as const),
+        Object.freeze([
+          "premium-finance:payment:post",
+          "premium-finance:payment:reverse",
+        ] as const),
+      ]),
+      mfaStepUpActions: Object.freeze([
+        "premium-finance:contract:fund",
+        "premium-finance:contract:cancel",
+        "premium-finance:payment:reverse",
+        "premium-finance:disbursement:pay",
+      ]),
     }),
     Object.freeze({
       id: "pf_agent",

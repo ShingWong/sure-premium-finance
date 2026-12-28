@@ -1,0 +1,144 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial -->
+# CLI Reference — `pf`
+
+The `pf` binary is provided by `@shing.wong/sure-premium-finance-cli` and
+supports a strict JSON agent envelope (`--agent`) plus human-readable output.
+
+## Global Flags
+
+| Flag | Meaning |
+|---|---|
+| `--db <path>` | SQLite database path or `:memory:` (default `:memory:`) |
+| `--engine <sqlite\|turso\|postgres>` | Optional engine override (default `sqlite`) |
+| `--company <id>` | Company/tenant id for execution context |
+| `--actor <id>` | Actor id used for audit fields and separation-of-duties checks |
+| `--role <role>` | Role id (comma-separated allowed; e.g. `pf_admin`) |
+| `--agency-scope <id>` | Agency scope id(s), comma-separated; server/CLI-derived scope only |
+| `--mfa` | Marks the execution context MFA-verified for privileged actions |
+| `--idempotency-key <key>` | Explicit idempotency key for idempotent/event operations |
+| `--input <json>` | Inline JSON payload, or `@path` to read a JSON file |
+| `--input-file <path>` | Read JSON payload from a file |
+| `--agent` | Emit one JSON envelope `{ ok, data?, error? }` |
+| `--license` | Print dual license, MIT SDK notice and Corresponding Source URL |
+| `--help` | Print usage summary |
+
+Additional command-specific flags map to camelCase input fields, for example
+`--payoff-date 2026-02-01`, `--expected-version 2`, `--notice-type agreement`,
+`--target-key-id k2`, `--as-of 2030-01-01T00:00:00.000Z`, `--format csv`.
+
+## Agent Envelope and Exit Codes
+
+With `--agent`:
+
+```json
+{ "ok": true, "data": { } }
+```
+
+Errors use the stable `E_PF_*` catalog:
+
+```json
+{ "ok": false, "error": { "code": "E_PF_CLI_ARGS", "message": "...", "details": { } } }
+```
+
+The process exit code is the `PfError.exitCode` (`2` for `E_PF_CLI_ARGS`, `1`
+for most domain/internal errors, `3` for authentication/authorization, etc.).
+Human mode writes human-readable JSON or document content to stdout and errors
+to stderr without the agent envelope.
+
+## Commands
+
+### Schema
+
+```bash
+pf --db ./pf.db schema apply
+```
+
+Applies the idempotent 15-table `pf_*` schema plus all indexes across the
+selected SQLite database.
+
+### Quotes
+
+```bash
+pf --agent quote calc --input '{"jurisdictionCode":"US-LA","effectiveYear":2026,"effectiveDate":"2026-01-01","borrowerType":"commercial","grossPremium":"1000","downPayment":"0","installmentCount":6,"requestedAnnualRate":"0.12","executionMode":"production"}'
+pf --company co_1 --actor actor_1 --role pf_admin --db ./pf.db quote create --input '...'
+```
+
+`quote calc` is pure Stage 1 calculation; `quote create` persists the frozen
+quote and schedule.
+
+### Contracts
+
+```bash
+pf --company co_1 --actor creator --role pf_admin --db ./pf.db contract create --idempotency-key key-1 --input '...'
+pf ... contract convert <quoteId> --idempotency-key key-2 --input '{"policies":[...]}'
+pf ... contract submit <contractId> --expected-version 1
+pf ... --actor funder --role pf_servicer --mfa contract fund <contractId> --expected-version 2 --idempotency-key fund-1 --input '{"fundedAt":"2026-01-15T00:00:00.000Z","disbursementMethod":"ach","scheduledDisbursementDate":"2026-01-16"}'
+pf ... --role pf_admin --mfa contract cancel <contractId> --expected-version 3 --input '{"cancellationDate":"2026-01-20","cancellationFee":"25"}'
+pf ... contract payoff <contractId> --payoff-date 2026-02-01
+pf ... contract get <contractId>
+pf ... contract list
+```
+
+### Payments
+
+```bash
+pf --company co_1 --actor poster --role pf_servicer --db ./pf.db payment post <contractId> --idempotency-key pay-1 --input '{"amount":"50","effectiveDate":"2026-02-01","paymentMethod":"ach"}'
+pf --company co_1 --actor reverser --role pf_admin --mfa --db ./pf.db payment reverse <contractId> <eventId> --idempotency-key rev-1 --input '{"effectiveDate":"2026-02-02","reason":"correction"}'
+```
+
+### Disbursements
+
+```bash
+pf ... disbursement list
+pf ... --actor approver --role pf_admin disbursement approve <disbursementId> --expected-version 1
+pf ... --actor payer --role pf_admin --mfa disbursement pay <disbursementId> --expected-version 2 --idempotency-key payd-1 --input '{"paidAt":"2026-01-18T00:00:00.000Z","referenceNumber":"ACH-1"}'
+pf ... disbursement void <disbursementId>
+```
+
+### Notices
+
+```bash
+pf ... --role pf_admin notice issue <contractId> --notice-type agreement
+pf ... notice render <noticeId>
+```
+
+Notice snapshots are immutable; `notice render` re-renders from the stored
+snapshot and verifies `rendered_sha256`.
+
+### Reports
+
+```bash
+pf ... report portfolio --format json
+pf ... report aging --format csv --as-of 2026-02-15
+pf ... report disbursements --format html
+```
+
+Formats are `json`, `html`, and `csv`. CSV cells are formula-injection
+sanitized. `pf_agent` role is denied the internal disbursements report.
+
+### PII and Retention
+
+```bash
+pf ... --role pf_admin --mfa pii rotate --target-key-id k2
+pf ... --role pf_admin --mfa retention redact --as-of 2030-01-01T00:00:00.000Z
+```
+
+### License
+
+```bash
+pf --license
+pf --agent --license
+```
+
+Prints the dual `AGPL-3.0-or-later OR LicenseRef-Commercial` notice, the MIT SDK
+notice for Sure SDK components, and the Corresponding Source URL.
+
+## Security Notes
+
+- `--agency-scope` is local execution context metadata; it never substitutes for
+  server-side authorization in HTTP routes.
+- Card data is forbidden. The CLI inherits the Stage 2 PAN guard and fails closed
+  with `E_PF_PAN_DETECTED`.
+- Error messages and agent envelopes omit raw PII and card values.
+- Benchmark numbers (`--agent` CLI startup/invocation on SQLite) are report-only
+  in CI and documented in the Stage 2 Completion Report.

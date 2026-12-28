@@ -1,0 +1,26 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "name": "@shing.wong/sure-premium-finance-cli",
+  "version": "0.1.0-alpha.1",
+  "description": "Premium finance agent and human CLI",
+  "type": "module",
+  "license": "AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./dist/cli.js",
+  "types": "./dist/cli.d.ts",
+  "bin": {
+    "pf": "./dist/cli.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@shing.wong/sure-premium-finance-documents": "0.1.0-alpha.1",
+    "@shing.wong/sure-premium-finance-host-node": "0.1.0-alpha.1",
+    "@shing.wong/sure-premium-finance-model": "0.1.0-alpha.1",
+    "@shing.wong/sure-premium-finance-rules": "0.1.0-alpha.1"
+  }
+}
