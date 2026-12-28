@@ -13,6 +13,7 @@ import {
   sub,
 } from "@shing.wong/sure-premium-finance-rules";
 import {
+  approveDisbursement,
   assessLateFee,
   buildCancellationJournal,
   buildFundingJournal,
@@ -350,6 +351,63 @@ for (const engine of ENGINES) {
           )
         )[0];
         assert.equal(Number(stateRow.upfront_receivable_num), 0);
+
+        // Extra principal_disbursement components (financed + upfront) must
+        // appear in generated disbursements and sum to carrierPayableCredit.
+        let disbursementSum = ZERO;
+        for (const disbursement of funded.disbursements) {
+          disbursementSum = add(disbursementSum, disbursement.amount);
+        }
+        assert.ok(
+          eq(disbursementSum, summary.carrierPayableCredit),
+          `sum(pf_carrier_disbursements.amount) ${formatPfRational(disbursementSum)} != carrierPayableCredit ${formatPfRational(summary.carrierPayableCredit)}`,
+        );
+        for (const disbursement of funded.disbursements) {
+          const approved = await inCtxWithPorts(
+            driver,
+            recorder.accountingPorts,
+            {
+              companyId: seeded.companyId,
+              actorId: "disb_approver",
+              actorRoles: ["pf_servicer"],
+            },
+            (ctx) =>
+              approveDisbursement(ctx, {
+                disbursementId: disbursement.id,
+                expectedVersion: disbursement.version,
+              }),
+          );
+          assert.equal(approved.status, "approved");
+        }
+        for (const disbursement of funded.disbursements) {
+          await inCtxWithPorts(
+            driver,
+            recorder.accountingPorts,
+            {
+              companyId: seeded.companyId,
+              actorId: "disb_payer",
+              actorRoles: ["pf_admin"],
+              mfaVerifiedAt: "2026-01-01T00:00:00.000Z",
+              idempotencyKey: `pay-disb-${disbursement.id}`,
+            },
+            (ctx) =>
+              payDisbursement(ctx, {
+                disbursementId: disbursement.id,
+                expectedVersion: disbursement.version + 1,
+                paidAt: "2026-01-18T00:00:00.000Z",
+                referenceNumber: `REF-${disbursement.id}`,
+              }),
+          );
+        }
+        const resolvedExpectations = await computePfControlAccountExpectations(
+          driver,
+          seeded.companyId,
+          "default",
+        );
+        assert.ok(
+          eq(resolvedExpectations["2100"], ZERO),
+          `2100 must be zero after paying all generated disbursements (got ${formatPfRational(resolvedExpectations["2100"])})`,
+        );
       }
 
       // Fail-closed unsupported classification ("disbursement") before funding commits.

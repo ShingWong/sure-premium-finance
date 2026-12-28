@@ -302,6 +302,8 @@ async function createSidecarEnv(t, options = {}) {
     ops,
     portal1,
     portal2,
+    portal1Id: portal1.id,
+    portal2Id: portal2.id,
     serviceToken,
     keyring,
     issuer,
@@ -793,9 +795,14 @@ test("Mode B pure-MIT Flag-OFF host + Ed25519 SSO, strict partition, standard re
   for (const value of [borrowerA.tin, borrowerA.email, borrowerA.phone, borrowerA.legalName]) {
     assert.equal(outboxText.includes(String(value)), false, `outbox payload leaked PII ${value}`);
   }
+  await assert.rejects(
+    () => env.standalone.reconcile({ companyId: env.companyId, bookId: env.bookId }),
+    (error) => error?.code === "E_PF_CLI_ARGS" && error?.httpStatus === 400,
+  );
   const reconciled = await env.standalone.reconcile({
     companyId: env.companyId,
     bookId: env.bookId,
+    store: env.hostStore,
   });
   assert.equal(reconciled.ok, true, JSON.stringify(reconciled));
   assert.equal(reconciled.deadLetterCount, 0);
@@ -923,8 +930,23 @@ test("Mode B ordered per-contract outbox, dead-letter head-of-line isolation, MF
     () => env.standalone.replayDeadLetter(payEntryId, { actorId: env.ownerId, mfaVerified: false }),
     (error) => error?.code === "E_MFA_REQUIRED" && error?.httpStatus === 401,
   );
+  await assert.rejects(
+    () =>
+      env.standalone.replayDeadLetter(payEntryId, {
+        actorId: env.portal1Id,
+        actorRoles: ["pf_agent"],
+        mfaVerified: true,
+      }),
+    (error) => error?.code === "E_PF_AUTH_DENIED" && error?.httpStatus === 403,
+  );
+  await assert.rejects(
+    () => env.standalone.replayDeadLetter(payEntryId, { actorId: env.ownerId, mfaVerified: true }),
+    (error) => error?.code === "E_PF_AUTH_DENIED" && error?.httpStatus === 403,
+  );
+  assert.equal(await env.countOutboxStatus(payKey).then((r) => r?.status), "dead_letter");
   const replayed = await env.standalone.replayDeadLetter(payEntryId, {
     actorId: env.ownerId,
+    actorRoles: ["pf_admin"],
     mfaVerified: true,
   });
   assert.equal(replayed.status, "pending");
@@ -943,6 +965,7 @@ test("Mode B ordered per-contract outbox, dead-letter head-of-line isolation, MF
   const reconciled = await env.standalone.reconcile({
     companyId: env.companyId,
     bookId: env.bookId,
+    store: env.hostStore,
   });
   assert.equal(reconciled.ok, true, JSON.stringify(reconciled));
   assert.equal(reconciled.deadLetterCount, 0);
@@ -1049,6 +1072,7 @@ test("Mode B crash recovery, ambiguous timeout/G Worker-2 GET-before-repost and 
   const reconciled = await env.standalone.reconcile({
     companyId: env.companyId,
     bookId: env.bookId,
+    store: env.hostStore,
   });
   assert.equal(reconciled.ok, true, JSON.stringify(reconciled));
   assert.equal(reconciled.controlAccountVariances.length, 0);
@@ -1081,4 +1105,82 @@ test("Mode B crash recovery, ambiguous timeout/G Worker-2 GET-before-repost and 
   } finally {
     await restoreDriver.close().catch(() => undefined);
   }
+});
+
+
+test("Mode B reconcile requires authoritative GL store and detects out-of-band 1200 drift", { skip: skipReason }, async (t) => {
+  const env = await createSidecarEnv(t);
+  const owner = await env.ssoLogin(env.ownerEmail, "StrongPass1A", { enableMfa: true });
+  const ops = await env.ssoLogin(env.opsEmail, "StrongPass1A", { enableMfa: true });
+  const agency = await createAgencyViaStandalone(env, owner.request, "DRIFT");
+  const carrier = await createCarrierViaStandalone(env, owner.request, "DRIFT");
+  const borrower = await createBorrowerViaStandalone(env, owner.request, agency.id, "DRIFT");
+  const pending = await createPendingContractViaStandalone(
+    env,
+    owner.request,
+    { agency, carrier, borrower },
+    "DRIFT",
+  );
+  const funded = await fundViaStandalone(env, ops.request, pending.contract, "DRIFT");
+  await env.standalone.flushOutbox();
+  assert.equal(await env.countOutboxStatus(funded.journal.idempotencyKey).then((r) => r?.status), "posted");
+
+  await assert.rejects(
+    () => env.standalone.reconcile({ companyId: env.companyId, bookId: env.bookId }),
+    (error) =>
+      error?.code === "E_PF_CLI_ARGS" &&
+      error?.httpStatus === 400 &&
+      error?.details?.reason === "missing_trial_balance_source",
+  );
+
+  const clean = await env.standalone.reconcile({
+    companyId: env.companyId,
+    bookId: env.bookId,
+    store: env.hostStore,
+  });
+  assert.equal(clean.ok, true, JSON.stringify(clean));
+  assert.equal(clean.controlAccountVariances.length, 0);
+
+  const accountRows = await env.readHostDriver.query(
+    "SELECT id, code FROM accounts WHERE company_id = ? AND book_id = ? AND code IN ('1200', '1010')",
+    [env.companyId, env.bookId],
+  );
+  const acct1200 = accountRows.find((row) => String(row.code) === "1200");
+  const acct1010 = accountRows.find((row) => String(row.code) === "1010");
+  assert.ok(acct1200?.id && acct1010?.id, "host COA accounts 1200/1010 must exist");
+  const commodity = await env.hostStore.getDefaultCommodity(env.companyId);
+  const driftTx = await env.hostStore.createTransaction({
+    companyId: env.companyId,
+    bookId: env.bookId,
+    currencyId: commodity.id,
+    postDate: "2026-01-15",
+    description: "Out-of-band GL drift on 1200",
+    status: "posted",
+    idempotencyKey: "stage4-modeb-drift-1200",
+    splits: [
+      {
+        accountId: String(acct1200.id),
+        valueNum: 100n,
+        valueDenom: 1n,
+        memo: "unexplained debit to 1200",
+      },
+      {
+        accountId: String(acct1010.id),
+        valueNum: -100n,
+        valueDenom: 1n,
+        memo: "balancing credit to 1010",
+      },
+    ],
+  });
+  assert.equal(driftTx.status, "posted");
+
+  const drifted = await env.standalone.reconcile({
+    companyId: env.companyId,
+    bookId: env.bookId,
+    store: env.hostStore,
+  });
+  assert.equal(drifted.ok, false, JSON.stringify(drifted));
+  const variance = drifted.controlAccountVariances.find((entry) => entry.accountCode === "1200");
+  assert.ok(variance, `expected 1200 variance, got ${JSON.stringify(drifted.controlAccountVariances)}`);
+  assert.deepEqual(variance.variance, { num: "100", denom: "1" });
 });

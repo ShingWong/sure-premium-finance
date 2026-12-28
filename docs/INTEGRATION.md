@@ -60,7 +60,7 @@ service token and public-route origin allowlist. See
   `(company_id, book_id, contract_id, contract_seq)`). A dead-letter event
   blocks later events for that contract only; unrelated contracts continue.
 - Replay a dead-letter event with admin MFA via
-  `replayDeadLetter(entryId, { actorId, mfaVerified: true })`, then flush again.
+  `replayDeadLetter(entryId, { actorId, actorRoles: ["pf_admin"], mfaVerified: true })`, then flush again.
 - `reconcile()` validates source events, outbox, GL postings, optional WORM
   receipts and all six control accounts with zero discrepancies.
 
@@ -114,7 +114,7 @@ GL balance before event + journal delta === PF subledger balance after event
 CLI helper:
 
 ```bash
-pf --db ./pf.db --company <companyId> --book <bookId>
+sure-pf reconcile --db ./pf.db --company <companyId> --book <bookId>
 ```
 
 The command prints the six control-account expectations per company and exits

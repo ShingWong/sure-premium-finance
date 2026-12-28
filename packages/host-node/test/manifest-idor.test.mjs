@@ -303,6 +303,67 @@ for (const engine of ENGINES) {
             {},
           ),
         );
+
+        // Mixed PF portal role + non-PF core role (auditor) remains
+        // portal-only for PF: scoped to Agency A, internal reports 403 even
+        // when an in-scope agencyId query is supplied.
+        const mixedCtx = makeCtx(tx, {
+          actorId: "mixed_pf_auditor",
+          actorRoles: ["pf_agent", "auditor"],
+          agencyScopes: agentScopes,
+          mfaVerifiedAt: null,
+        });
+        const mixedReq = {
+          ...req,
+          executionContext: mixedCtx,
+          roles: ["pf_agent", "auditor"],
+          actorId: "mixed_pf_auditor",
+          agencyScopes: agentScopes,
+        };
+        const mixedAgencies = await invokePfRoute(
+          routes,
+          "GET",
+          `/agencies?agencyId=${orgA.agency.id}`,
+          { ...mixedReq, query: { agencyId: orgA.agency.id } },
+          {},
+        );
+        assert.equal(mixedAgencies.status, 200);
+        assert.deepEqual(
+          mixedAgencies.data.agencies.map((entry) => entry.id),
+          [orgA.agency.id],
+          "mixed pf_agent+auditor must see only Agency A",
+        );
+        await denied(() =>
+          invokePfRoute(
+            routes,
+            "GET",
+            `/agencies?agencyId=${orgB.agency.id}`,
+            { ...mixedReq, query: { agencyId: orgB.agency.id } },
+            {},
+          ),
+        );
+        const mixedContactDenied = await denied(() =>
+          invokePfRoute(
+            routes,
+            "GET",
+            `/contact-inquiries?agencyId=${orgA.agency.id}`,
+            { ...mixedReq, query: { agencyId: orgA.agency.id } },
+            {},
+          ),
+        );
+        assert.equal(mixedContactDenied.code, "E_PF_AUTH_DENIED");
+        assert.equal(mixedContactDenied.httpStatus, 403);
+        const mixedDisbDenied = await denied(() =>
+          invokePfRoute(
+            routes,
+            "GET",
+            `/reports/premium-finance:disbursements?format=json&agencyId=${orgA.agency.id}`,
+            { ...mixedReq, query: { format: "json", agencyId: orgA.agency.id } },
+            {},
+          ),
+        );
+        assert.equal(mixedDisbDenied.code, "E_PF_AUTH_DENIED");
+        assert.equal(mixedDisbDenied.httpStatus, 403);
       });
       assert.ok(contractA.contract.id !== contractB.contract.id);
     });

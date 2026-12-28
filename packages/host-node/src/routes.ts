@@ -96,8 +96,16 @@ type Handler = ((req: any, ports?: any) => Promise<any>) & {
   }) => Record<string, unknown>;
 };
 
+const PF_INTERNAL_ROLES = new Set(["pf_admin", "pf_underwriter", "pf_servicer"]);
+
 function isPortalOnlyRoles(roles: readonly string[]): boolean {
-  return roles.length > 0 && roles.every((role) => role === "pf_agent");
+  // Premium-finance portal isolation is determined strictly from PF roles.
+  // A pf_agent that also holds a core role (for example auditor) remains
+  // portal-scoped unless they also hold one of the internal PF roles.
+  return (
+    roles.includes("pf_agent") &&
+    !roles.some((role) => PF_INTERNAL_ROLES.has(role))
+  );
 }
 
 function scopeValues(value: unknown): string[] | undefined {
@@ -110,7 +118,11 @@ function scopeValues(value: unknown): string[] | undefined {
   return [String(value)];
 }
 
-function readHostAgencyScopes(req: any, exec: any): string[] | undefined {
+function readHostAgencyScopes(
+  req: any,
+  exec: any,
+  roles: readonly string[],
+): string[] | undefined {
   for (const candidate of [
     req.agencyScopes,
     req.scopes?.agency_id,
@@ -128,7 +140,7 @@ function readHostAgencyScopes(req: any, exec: any): string[] | undefined {
     req.session?.scopes &&
     typeof req.session.scopes === "object" &&
     !Array.isArray(req.session.scopes) &&
-    isPortalOnlyRoles(Array.isArray(req.roles) ? req.roles.map(String) : [])
+    isPortalOnlyRoles(roles)
   ) {
     return [];
   }
@@ -224,7 +236,7 @@ async function routeCtx(req: any, ports: any): Promise<PfExecutionContext> {
   const roles = Array.isArray(rolesRaw) ? rolesRaw.map(String) : [];
   const actorRaw = req.actorId ?? req.userId ?? req.session?.userId ?? exec?.actorId ?? null;
   const actorId = actorRaw === null || actorRaw === undefined || actorRaw === "" ? null : String(actorRaw);
-  let agencyScopes = readHostAgencyScopes(req, exec);
+  let agencyScopes = readHostAgencyScopes(req, exec, roles);
   if (agencyScopes === undefined && actorId && isPortalOnlyRoles(roles)) {
     agencyScopes = await queryPortalAgencyScopes(tx, String(companyId), actorId);
   } else if (agencyScopes === undefined && isPortalOnlyRoles(roles)) {

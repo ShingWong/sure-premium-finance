@@ -9,16 +9,12 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PfError } from "@shing.wong/sure-premium-finance-model";
 import {
-  add as addRational,
-  rational as makeRational,
-  type Rational,
-} from "@shing.wong/sure-premium-finance-rules";
-import {
   computePfControlAccountExpectations,
   pfControlAccountsForReconcile,
   PF_VERTICAL_ACCOUNTING_ID,
 } from "./accounting-bridge.js";
 import { PF_MANIFEST } from "./manifest.js";
+import { hasRoleAction } from "./util.js";
 
 async function importAccountingHostModule(subpath: string): Promise<any> {
   const root = process.env.SURE_ACCOUNTING_LOCAL_PATH;
@@ -80,12 +76,51 @@ export interface PfOrderedFlushOptions {
   readonly now?: () => Date;
 }
 
+export interface PfTrialBalanceProvider {
+  trialBalanceReport?(options: Record<string, unknown>): Promise<any>;
+  getTrialBalance?(options?: Record<string, unknown>): Promise<any>;
+}
+
 export interface PfReconcileOptions {
   readonly companyId?: string;
   readonly bookId?: string;
   readonly store?: any;
+  /** Explicit authoritative GL trial-balance provider for Mode B hosts. */
+  readonly trialBalanceProvider?:
+    | PfTrialBalanceProvider
+    | ((options: Record<string, unknown>) => Promise<any>);
+  readonly trialBalance?:
+    | PfTrialBalanceProvider
+    | ((options: Record<string, unknown>) => Promise<any>);
   readonly wormReceipts?: readonly any[];
   readonly collectWormReceipts?: boolean;
+}
+
+function resolveAuthoritativeTrialBalanceStore(
+  options: PfReconcileOptions,
+): { trialBalanceReport(query: Record<string, unknown>): Promise<any> } {
+  const candidates = [options.store, options.trialBalanceProvider, options.trialBalance];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (typeof candidate === "object" && typeof candidate.trialBalanceReport === "function") {
+      return candidate;
+    }
+    if (typeof candidate === "function") {
+      return {
+        trialBalanceReport: (query: Record<string, unknown>) => candidate(query),
+      };
+    }
+    if (typeof candidate === "object" && typeof candidate.getTrialBalance === "function") {
+      return {
+        trialBalanceReport: (query: Record<string, unknown>) => candidate.getTrialBalance!(query),
+      };
+    }
+  }
+  throw new PfError(
+    "E_PF_CLI_ARGS",
+    "reconcile requires an authoritative GL trial balance store or provider",
+    { reason: "missing_trial_balance_source" },
+  );
 }
 
 export interface PfStandaloneHostHandle {
@@ -359,6 +394,7 @@ export async function startPfStandaloneHost(
     await flushOrderedOutbox(driver, accountingAdapter, { now: nowFn });
 
   const reconcile = async (reconcileOptions: PfReconcileOptions = {}): Promise<Record<string, unknown>> => {
+    const authoritativeTrialBalance = resolveAuthoritativeTrialBalanceStore(reconcileOptions);
     let companyId = reconcileOptions.companyId;
     let bookId = reconcileOptions.bookId;
     if (!companyId || !bookId) {
@@ -399,7 +435,7 @@ export async function startPfStandaloneHost(
 
     let wormReceipts = reconcileOptions.wormReceipts;
     let reconcileDriver: any = driver;
-    let reconcileStore: any = reconcileOptions.store;
+    const reconcileStore: any = authoritativeTrialBalance;
     let sawWormHash = false;
 
     if (
@@ -469,61 +505,6 @@ export async function startPfStandaloneHost(
         },
       };
       reconcileDriver = mergedDriver;
-      if (!reconcileStore) {
-        // Derive the PF control-account trial balance from posted canonical
-        // outbox journals when a host-side store was not supplied.
-        const balances = new Map<string, Rational>();
-        for (const row of outboxRows) {
-          if (String(row.status) !== "posted") continue;
-          const payload = parsePayload(row.payload_json);
-          const splits = Array.isArray(payload.splits) ? payload.splits : [];
-          for (const rawSplit of splits) {
-            if (!rawSplit || typeof rawSplit !== "object") continue;
-            const split = rawSplit as Record<string, unknown>;
-            const code = String(split.accountCode ?? "");
-            if (!code) continue;
-            const amountText =
-              typeof split.amount === "string"
-                ? split.amount
-                : split.num !== undefined && split.denom !== undefined
-                  ? `${String(split.num)}/${String(split.denom)}`
-                  : "0";
-            let parsed: Rational;
-            const slash = /^([+-]?\d+)\s*\/\s*([+-]?\d+)$/.exec(amountText.trim());
-            if (slash) parsed = makeRational(BigInt(slash[1]!), BigInt(slash[2]!));
-            else {
-              const decimal = /^([+-]?)(\d+)(?:\.(\d*))?$/.exec(amountText.trim());
-              if (!decimal) continue;
-              const sign = decimal[1] === "-" ? -1n : 1n;
-              const frac = decimal[3] ?? "";
-              parsed = makeRational(
-                sign * BigInt(`${decimal[2]}${frac}`),
-                10n ** BigInt(frac.length),
-              );
-            }
-            const signed =
-              split.direction === "debit"
-                ? parsed
-                : { num: -parsed.num, denom: parsed.denom };
-            balances.set(code, addRational(balances.get(code) ?? makeRational(0n), signed));
-          }
-        }
-        reconcileStore = {
-          async trialBalanceReport() {
-            return {
-              accounts: [...balances.entries()].map(([code, value]) => ({
-                code,
-                value: { num: value.num, denom: value.denom },
-              })),
-            };
-          },
-        };
-      }
-    } else if (wormReceipts === undefined) {
-      // No adapter configured; keep local semantics.
-      if (reconcileOptions.collectWormReceipts !== false) {
-        wormReceipts = undefined;
-      }
     }
 
     const reconcileVerticalAccounting = (await importAccountingHostModule("vertical-outbox"))
@@ -535,7 +516,7 @@ export async function startPfStandaloneHost(
       verticalId: PF_VERTICAL_ACCOUNTING_ID,
       sourceEvents,
       controlAccounts,
-      ...(reconcileStore !== undefined ? { store: reconcileStore } : {}),
+      store: reconcileStore,
       ...(wormReceipts !== undefined ? { wormReceipts } : {}),
     });
   };
@@ -563,7 +544,39 @@ export async function startPfStandaloneHost(
       mfaCtx?.mfaVerified === true ||
       mfaCtx?.mfaState?.verified === true ||
       mfaCtx?.verified === true;
+    const rolesRaw =
+      mfaCtx?.actorRoles ??
+      mfaCtx?.roles ??
+      mfaCtx?.session?.actorRoles ??
+      mfaCtx?.session?.roles ??
+      [];
+    const roles = Array.isArray(rolesRaw) ? rolesRaw.map(String) : [];
     const { replayDeadLetterEntry } = await importAccountingHostModule("vertical-outbox");
+    if (!actorId || mfaVerified !== true) {
+      // Preserve the host's 401 E_MFA_REQUIRED fail-closed contract when
+      // replay lacks an authenticated actor or fresh MFA proof.
+      return await driver.withTransaction(async (tx: any) => {
+        const ctx = {
+          tx,
+          companyId,
+          bookId,
+          actorId,
+          operationId: "pf-replay-dead-letter",
+          now: nowFn(),
+        };
+        return await replayDeadLetterEntry(ctx, { entryId, mfaVerified });
+      });
+    }
+    if (!hasRoleAction(roles, "premium-finance:admin:manage")) {
+      throw new PfError(
+        "E_PF_AUTH_DENIED",
+        "Dead-letter replay requires premium-finance admin authorization",
+        {
+          reason: "admin_role_required",
+          action: "premium-finance:admin:manage",
+        },
+      );
+    }
     return await driver.withTransaction(async (tx: any) => {
       const ctx = {
         tx,

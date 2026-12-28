@@ -479,6 +479,20 @@ export async function fundContract(
     const net = sub(readRational(policy, "gross_premium"), readRational(policy, "down_payment"));
     carrierNet.set(carrierId, add(carrierNet.get(carrierId) ?? ZERO, net));
   }
+  // Extra principal_disbursement components (financed or upfront) are part of
+  // carrierPayableCredit and must be represented by disbursable rows so paying
+  // all generated disbursements resolves account 2100 to zero.
+  const extraPrincipal = add(fundingSummary.financedPrincipal, fundingSummary.upfrontPrincipal);
+  if (cmp(extraPrincipal, ZERO) > 0) {
+    const firstCarrier = carrierNet.keys().next().value;
+    if (!firstCarrier) {
+      invalidState("Funding requires a policy carrier for principal disbursements", {
+        contractId,
+        reason: "missing_policy_carrier",
+      });
+    }
+    carrierNet.set(firstCarrier, add(carrierNet.get(firstCarrier) ?? ZERO, extraPrincipal));
+  }
   const disbursementIds: string[] = [];
   for (const [carrierId, amount] of carrierNet.entries()) {
     const disbursementId = newId("dsb");

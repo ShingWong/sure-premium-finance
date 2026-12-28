@@ -238,7 +238,15 @@ test("internal workbench: all 8 screens, 7 themes, 4 skins, accessibility, keybo
       const cssRes = await fetch(`${server.url}/skins/${skin}.css`);
       assert.equal(cssRes.status, 200);
       await page.selectOption("#pf-skin-select", skin);
-      await page.waitForFunction((name) => document.getElementById("pf-app")?.getAttribute("data-skin") === name, skin);
+      await page.waitForFunction((name) => {
+        const app = document.getElementById("pf-app");
+        const link = document.getElementById("pf-skin-css");
+        return (
+          app?.getAttribute("data-skin") === name &&
+          link?.getAttribute("href") === `/skins/${name}.css` &&
+          Boolean(link && link.sheet)
+        );
+      }, skin);
       const radius = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pf-radius").trim());
       assert.ok(radius.length > 0);
       radii.add(radius);

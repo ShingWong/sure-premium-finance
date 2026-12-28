@@ -348,17 +348,22 @@ async function seedScopedUser(dbPath, companyId, ownerId, options) {
     const auth = await sa.createAccountingAuth({ driver });
     auth.registerVerticalPolicy("premium-finance", PF_MANIFEST.rbac);
     const user = await auth.createUser(options.email, "StrongPass1A", options.displayName ?? "Stage 4 User");
-    const memberships = [];
-    for (const role of options.roles) {
-      const membership = await auth.assignRole({
-        companyId,
-        userId: user.id,
-        role: role.role,
-        ...(role.verticalId ? { verticalId: role.verticalId } : {}),
-        actorId: ownerId,
-      });
-      memberships.push({ role: role.role, membership });
-    }
+    await auth.setRoles({
+      companyId,
+      userId: user.id,
+      roles: options.roles.map((entry) => entry.role),
+      actorId: ownerId,
+    });
+    const activeMemberships = await auth.activeMembershipsForUser(user.id, companyId);
+    const memberships = options.roles.map((entry) => {
+      const membership = activeMemberships.find(
+        (candidate) =>
+          candidate.role === entry.role &&
+          (entry.verticalId ? candidate.verticalId === entry.verticalId : true),
+      );
+      assert.ok(membership?.id, `membership for ${entry.role} missing`);
+      return { role: entry.role, membership };
+    });
     for (const scope of options.scopes ?? []) {
       const membership = memberships.find((entry) => entry.role === scope.role)?.membership;
       assert.ok(membership?.id, `membership for ${scope.role} missing`);
@@ -934,8 +939,36 @@ test("Mode A RBAC F2 scopes, portal-only isolation, mixed-role no-union and disa
   });
   const mixedClient = makeClient(host.base);
   assertStatus(await mixedClient.login(mixedEmail, "StrongPass1A"), 200, "mixed-role login");
-  const mixedList = await mixedClient.request("/api/v/premium-finance/contracts");
-  assertStatus(mixedList, 403, "mixed portal+internal role cannot union scopes");
+  // Mixed pf_agent + non-PF core role (auditor) is still portal-only for PF:
+  // it must be agency-scoped to Agency A and denied internal-only endpoints.
+  const mixedList = await mixedClient.request(
+    `/api/v/premium-finance/contracts?agencyId=${encodeURIComponent(fixturesA.agency.id)}`,
+  );
+  assertStatus(mixedList, 200, "mixed portal+core role remains portal-scoped");
+  const mixedIds = mixedList.body.data.contracts.map((entry) => entry.id);
+  assert.ok(mixedIds.includes(fundedA.contract.id), "mixed actor sees Agency A contract");
+  assert.equal(mixedIds.includes(fundedB.contract.id), false, "mixed actor must not see Agency B contract");
+  const mixedAgencies = await mixedClient.request(
+    `/api/v/premium-finance/agencies?agencyId=${encodeURIComponent(fixturesA.agency.id)}`,
+  );
+  assertStatus(mixedAgencies, 200, "mixed actor agency query scoped to Agency A");
+  assert.deepEqual(
+    mixedAgencies.body.data.agencies.map((entry) => entry.id),
+    [fixturesA.agency.id],
+    "mixed actor must see only Agency A",
+  );
+  const mixedAgencyB = await mixedClient.request(
+    `/api/v/premium-finance/agencies?agencyId=${encodeURIComponent(fixturesB.agency.id)}`,
+  );
+  assertStatus(mixedAgencyB, 403, "mixed actor cross-agency filter denied");
+  for (const internalPath of [
+    `/api/v/premium-finance/contact-inquiries?agencyId=${encodeURIComponent(fixturesA.agency.id)}`,
+    `/api/v/premium-finance/reports/premium-finance:disbursements?format=json&agencyId=${encodeURIComponent(fixturesA.agency.id)}`,
+  ]) {
+    const denied = await mixedClient.request(internalPath);
+    assertStatus(denied, 403, `mixed actor denied ${internalPath}`);
+    assert.equal(denied.body.code, "E_PF_AUTH_DENIED");
+  }
   assert.equal(agentSeed.user.id.length > 0, true);
 
   // In-flight disable blocker fails closed while active contracts/disbursements exist.
