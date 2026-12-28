@@ -12,8 +12,9 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace @shing.wong/sure-premium-finance-model",
-    "test": "node --test packages/model/test/*.test.mjs scripts/test/*.test.mjs",
+    "build": "npm run build --workspace @shing.wong/sure-premium-finance-model && npm run build --workspace @shing.wong/sure-premium-finance-rules",
+    "test": "node --test packages/model/test/*.test.mjs packages/rules/test/*.test.mjs scripts/test/*.test.mjs",
+    "check:no-float": "node scripts/check-no-float.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "security:check": "node scripts/security-check.mjs"
   },

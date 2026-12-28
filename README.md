@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial -->
 # Project Sure — `sure-premium-finance`
 
-**Status:** Track 2 / Stage 0 repository bootstrap — clean-room, dual-licensed premium finance vertical for the Project Sure modular vertical architecture.
+**Status:** Track 2 / Stage 1 — statutory source registry, exact-rational engine and certified APR for the clean-room, dual-licensed premium finance vertical.
 
 `sure-premium-finance` is an insurance premium finance vertical built as a clean-room Sure modular vertical. It is designed to run in either host mode:
 
 - **Mode A — Embedded:** compiled into `sure-accounting` as a registry-backed vertical with host-owned RBAC, SQL, WORM, documents and ledger ports.
 - **Mode B — Standalone sidecar:** hosted by the reusable MIT `StandaloneVerticalHost` SDK with Ed25519 delegated SSO, signed push revocation and a transactional GL outbox into `sure-accounting`.
 
-## Stage 0 Scope
+## Delivered Scope
 
-Stage 0 delivers the repository foundation only:
+Stage 0 delivered the repository foundation:
 
 - Cross-engine `pf_*` model of 15 domain tables for SQLite, Turso and PostgreSQL using exact integer rational pairs (`*_num` / `*_denom`, strictly positive denominators; zero `REAL`/`FLOAT` columns).
 - Portable DDL renderer and transactional idempotent `applyPfSchema(driver)`.
@@ -18,7 +18,13 @@ Stage 0 delivers the repository foundation only:
 - Generic vertical manifest metadata skeleton for `premium-finance` with explicit RBAC actions and public/API route declarations.
 - Dual licensing (`AGPL-3.0-or-later OR LicenseRef-Commercial`), security gate, docs verification and CI workflows.
 
-Planned rule-engine jurisdictions for later stages: `US-LA`, `US-MS`, `US-TX`, `US-FL`, and explicitly acknowledged `US-GENERIC`. Stage 1 (statutory rules and APR math) is intentionally not started in Stage 0.
+Stage 1 adds the pure calculation package `@shing.wong/sure-premium-finance-rules`:
+
+- Exact-rational canonical primitives, bounded validators, safe-integer DB codec, Gregorian calendar helpers and TypeScript AST no-float lint.
+- Statutory rule packs for `US-LA`, `US-MS`, `US-TX`, `US-FL`, and explicitly acknowledged `US-GENERIC` across 2026 and 2027, with pinned official sources, effective windows, provisional H2 2027 Texas gating and governed `controlled_preview` mode.
+- Classified Reg Z `ChargeComponent` cash-flow ledger with explicit `12 CFR § 1026.4(e)(1)` tax-exclusion checks and exact Florida documentary stamp tax ceiling.
+- Certified exact-rational Regulation Z Appendix J APR solver with independent reference-vector tests, boundary matrices, property sweeps and report-only 60-installment benchmarks.
+- See [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md) for statutory provenance, rules and legal-review disclaimers.
 
 ## Workspace
 
@@ -28,8 +34,18 @@ packages/model/        @shing.wong/sure-premium-finance-model
   src/ddl.ts           SQLite / Turso / PostgreSQL DDL renderer + applyPfSchema
   src/errors.ts        E_PF_* catalog and PfError
   src/manifest-meta.ts manifest skeleton metadata (ID, RBAC, routes, reports)
-scripts/               security-check, verify-docs and synthetic denylist test
-docs/                  architecture, licensing matrix, schema and errors
+packages/rules/        @shing.wong/sure-premium-finance-rules
+  src/rational.ts      canonical exact-rational BigInt arithmetic
+  src/validation.ts    bounded input-domain and money-cent validators
+  src/db-codec.ts      safe-integer database rational codec
+  src/calendar.ts      pure ISO date and business-day helpers
+  src/jurisdictions/   2026/2027 statutory rule packs and provenance
+  src/engine.ts        premium balance, fees, schedules, Reg Z ledger, quote orchestrator
+  src/apr.ts           Appendix J unit periods and certified APR solver
+  src/refund.ts        Rule-of-78s, statutory refunds and sequential payoff quotes
+  src/delinquency.ts   delinquency fees and cancellation timing
+scripts/               check-no-float, security-check, verify-docs and tests
+docs/                  architecture, statutory rules, licensing matrix, schema and errors
 ```
 
 ## Development Gates
@@ -37,6 +53,7 @@ docs/                  architecture, licensing matrix, schema and errors
 ```bash
 npm ci --no-audit --no-fund
 npm run build
+npm run check:no-float
 npm test
 npm run verify:docs
 npm run security:check
@@ -46,7 +63,7 @@ CI runs the same gates on Node 22 with PostgreSQL 16, plus the pinned `sure-ci-g
 
 ## Licensing
 
-Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), and [docs/ERRORS.md](docs/ERRORS.md).
+Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md), and [docs/ERRORS.md](docs/ERRORS.md).
 
 ## Clean-Room Security Posture
 

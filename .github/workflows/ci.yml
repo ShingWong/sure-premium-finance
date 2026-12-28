@@ -41,6 +41,7 @@ jobs:
           node-version: "22"
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - run: npm run check:no-float
       - run: npm test
       - run: npm run verify:docs
       - run: npm run security:check
