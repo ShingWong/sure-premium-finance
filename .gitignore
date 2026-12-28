@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial
+# Project Sure — local/project brain, databases, dependencies and build output
+.positronic/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+.env
+.env.local
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store

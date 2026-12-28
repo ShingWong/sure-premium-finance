@@ -1,0 +1,29 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "name": "@shing.wong/sure-premium-finance-model",
+  "version": "0.1.0-alpha.1",
+  "description": "Premium finance cross-engine pf_* schema, DDL renderer, errors and vertical manifest metadata",
+  "type": "module",
+  "license": "AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@shing.wong/sure-store": "^0.6.1"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "name": "sure-premium-finance",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "license": "AGPL-3.0-or-later OR LicenseRef-Commercial",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @shing.wong/sure-premium-finance-model",
+    "test": "node --test packages/model/test/*.test.mjs scripts/test/*.test.mjs",
+    "verify:docs": "node scripts/verify-docs.mjs",
+    "security:check": "node scripts/security-check.mjs"
+  },
+  "dependencies": {
+    "@shing.wong/sure-document": "^0.4.0",
+    "@shing.wong/sure-factor": "^0.9.0",
+    "@shing.wong/sure-state": "^0.2.0",
+    "@shing.wong/sure-store": "^0.6.1",
+    "@shing.wong/sure-ui": "^0.6.0",
+    "@shing.wong/sure-wasm-helper": "^0.2.1",
+    "@shing.wong/sure-worm": "^0.1.3"
+  },
+  "optionalDependencies": {
+    "@tursodatabase/database": "^0.8.3",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}
