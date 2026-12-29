@@ -98,7 +98,7 @@ CI runs the same gates on Node 22 with PostgreSQL 16, installs Playwright Chromi
 
 ## Licensing
 
-Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md), [docs/ACH-SECURITY.md](docs/ACH-SECURITY.md), [docs/CLI.md](docs/CLI.md), [docs/UI-ARCHITECTURE.md](docs/UI-ARCHITECTURE.md), and [docs/ERRORS.md](docs/ERRORS.md).
+Dual-licensed under `AGPL-3.0-or-later OR LicenseRef-Commercial`. See [LICENSE.md](LICENSE.md), [docs/LICENSING.md](docs/LICENSING.md), [docs/LICENSE-COMPLIANCE-R8.md](docs/LICENSE-COMPLIANCE-R8.md), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMA-DESIGN.md](docs/SCHEMA-DESIGN.md), [docs/STATUTORY-RULES.md](docs/STATUTORY-RULES.md), [docs/ACH-SECURITY.md](docs/ACH-SECURITY.md), [docs/CLI.md](docs/CLI.md), [docs/UI-ARCHITECTURE.md](docs/UI-ARCHITECTURE.md), and [docs/ERRORS.md](docs/ERRORS.md).
 
 ## Clean-Room Security Posture
 

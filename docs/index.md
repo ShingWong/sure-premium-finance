@@ -12,3 +12,5 @@
 - [Repository README](../README.md) — Stage 0 scope and local development gates.
 - [Dual License](../LICENSE.md) — AGPL-3.0-or-later full text and commercial licensing terms.
 - [INTEGRATION.md](INTEGRATION.md) — Mode A embedded and Mode B standalone integration, GAAP COA mapping, ordered outbox and reconciliation.
+- [License Compliance R8](LICENSE-COMPLIANCE-R8.md) — Stage 5 artifact provenance, pure-MIT proof, clean-room hygiene and engineering license compliance status.
+- [Third-Party Licenses](../THIRD_PARTY_LICENSES.md) — direct and transitive dependency license inventory derived from `package-lock.json`.
