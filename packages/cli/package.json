@@ -21,6 +21,7 @@
     "@shing.wong/sure-premium-finance-documents": "0.1.0-alpha.1",
     "@shing.wong/sure-premium-finance-host-node": "0.1.0-alpha.1",
     "@shing.wong/sure-premium-finance-model": "0.1.0-alpha.1",
-    "@shing.wong/sure-premium-finance-rules": "0.1.0-alpha.1"
+    "@shing.wong/sure-premium-finance-rules": "0.1.0-alpha.1",
+    "@shing.wong/sure-premium-finance-ui": "0.1.0-alpha.1"
   }
 }

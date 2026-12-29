@@ -15,6 +15,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./preview-server": {
+      "types": "./dist/preview-server.d.ts",
+      "import": "./dist/preview-server.js"
+    },
     "./package.json": "./package.json"
   },
   "files": ["dist"],

@@ -19,7 +19,8 @@ supports a strict JSON agent envelope (`--agent`) plus human-readable output.
 | `--input <json>` | Inline JSON payload, or `@path` to read a JSON file |
 | `--input-file <path>` | Read JSON payload from a file |
 | `--agent` | Emit one JSON envelope `{ ok, data?, error? }` |
-| `--license` | Print dual license, MIT SDK notice and Corresponding Source URL |
+| `--version` | Print the package version (`0.1.0-alpha.1`); with `--agent` emits `{ ok: true, data: { version, name } }` |
+| `--license` | Print dual license, MIT SDK notice (all 7 MIT Sure SDK packages) and Corresponding Source URL |
 | `--help` | Print usage summary |
 
 Additional command-specific flags map to camelCase input fields, for example
@@ -74,8 +75,8 @@ pf --agent quote calc --input '{"jurisdictionCode":"US-LA","effectiveYear":2026,
 pf --company co_1 --actor actor_1 --role pf_admin --db ./pf.db quote create --input '...'
 ```
 
-`quote calc` is pure Stage 1 calculation; `quote create` persists the frozen
-quote and schedule.
+`quote calc` (alias `quote calculate`) is pure Stage 1 calculation; `quote create`
+persists the frozen quote and schedule.
 
 ### Contracts
 
@@ -142,7 +143,10 @@ pf --agent --license
 ```
 
 Prints the dual `AGPL-3.0-or-later OR LicenseRef-Commercial` notice, the MIT SDK
-notice for Sure SDK components, and the Corresponding Source URL.
+notice for all 7 MIT Sure SDK packages (`@shing.wong/sure-document`,
+`@shing.wong/sure-factor`, `@shing.wong/sure-state`, `@shing.wong/sure-store`,
+`@shing.wong/sure-ui`, `@shing.wong/sure-wasm-helper`, `@shing.wong/sure-worm`),
+and the Corresponding Source URL (`https://github.com/ShingWong/sure-premium-finance`).
 
 ## Security Notes
 
@@ -155,10 +159,23 @@ notice for Sure SDK components, and the Corresponding Source URL.
   in CI and documented in the Stage 2 Completion Report.
 
 
+## Preview Server
+
+```bash
+pf preview --db /path/outside/repo/demo.db --init-demo --host 127.0.0.1 --port 0
+```
+
+Boots the Stage 3 demo-guarded preview server (loopback-only by default,
+`NODE_ENV=production` refusal, explicit demo marker or `--init-demo` on an
+empty database). Prints one ready line `PREVIEW_READY {"url":"http://127.0.0.1:<port>","port":<port>}`
+and exits `0` after closing the HTTP server and database on `SIGINT`/`SIGTERM`.
+In Node 22 SEA builds, static UI assets are served strictly from the extracted
+`SURE_APP_UI_DIR` embedded asset root with no source-tree fallback.
+
 ## Demo Seed
 
 ```bash
 sure-pf --agent demo seed --db /path/outside/repo/demo.db [--init-demo] [--force]
 ```
 
-Seeds the deterministic 28-contract Pelican Premium Finance LLC (Demo) dataset into a SQLite database outside the repository working tree. An unmarked empty database requires `--init-demo`; without it seeding fails closed with `409 E_PF_CONFLICT` (`demo_marker_missing`). `--init-demo` writes the explicit portable `pf_demo_metadata` rows (`demo_marker = sure-pf-demo-v1`, `company_id = demo-pelican-pf`) before seeding. Repeating without `--force` returns `409 E_PF_CONFLICT` (`demo_already_seeded`). `--force` is permitted only when all existing `pf_*` rows belong to `demo-pelican-pf`; any non-demo company row returns `409 E_PF_CONFLICT` (`non_demo_data_present`) and is never deleted.
+Seeds the deterministic 28-contract Pelican Premium Finance LLC (Demo) dataset into a SQLite database outside the repository working tree. The guard is SEA-safe: it rejects databases inside `SURE_APP_UI_DIR`, any detected git checkout root, or the source repository while allowing temporary/external paths. An unmarked empty database requires `--init-demo`; without it seeding fails closed with `409 E_PF_CONFLICT` (`demo_marker_missing`). `--init-demo` writes the explicit portable `pf_demo_metadata` rows (`demo_marker = sure-pf-demo-v1`, `company_id = demo-pelican-pf`) before seeding. Repeating without `--force` returns `409 E_PF_CONFLICT` (`demo_already_seeded`). `--force` is permitted only when all existing `pf_*` rows belong to `demo-pelican-pf`; any non-demo company row returns `409 E_PF_CONFLICT` (`non_demo_data_present`) and is never deleted.

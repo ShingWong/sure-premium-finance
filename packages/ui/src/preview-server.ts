@@ -4,10 +4,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isSea } from "node:sea";
 import {
   PF_LICENSE,
   PF_PACKAGE_VERSION,
@@ -55,6 +56,7 @@ export interface PreviewServerOptions {
   readonly allowNonLoopback?: boolean;
   readonly initDemo?: boolean;
   readonly trustProxy?: boolean;
+  readonly uiDir?: string;
 }
 
 export interface PreviewServerHandle {
@@ -67,6 +69,90 @@ export interface PreviewServerHandle {
 const DIST_DIR = dirname(fileURLToPath(import.meta.url));
 const THEMES = ["nord", "forest", "dracula", "dark", "positronic", "vision-system", "vision-atkinson"];
 const SKINS = ["classic", "compact", "ledger", "executive"];
+
+function isSeaRuntime(): boolean {
+  try {
+    return isSea();
+  } catch {
+    return false;
+  }
+}
+
+function resolveStaticAssetRoot(options: PreviewServerOptions): { readonly root: string; readonly embedded: boolean } {
+  const envUiDir = process.env.SURE_APP_UI_DIR;
+  const sea = isSeaRuntime();
+  const configured = options.uiDir ?? envUiDir;
+  const embedded = sea || configured !== undefined;
+  if (sea && !configured) {
+    throw new PfError("E_PF_CONFLICT", "SEA preview requires embedded UI assets", {
+      reason: "embedded_ui_dir_missing",
+    });
+  }
+  const root = resolve(configured ?? DIST_DIR);
+  if (!existsSync(root)) {
+    throw new PfError("E_PF_CONFLICT", "UI asset directory is missing", {
+      reason: "ui_assets_missing",
+    });
+  }
+  if (!embedded) return { root, embedded };
+  const required = [
+    "index.html",
+    "app.js",
+    "public.js",
+    "app.css",
+    "asset-manifest.json",
+    "fonts",
+    ...THEMES.map((theme) => `themes/${theme}.css`),
+    ...SKINS.map((skin) => `skins/${skin}.css`),
+  ];
+  const missing = required.filter((rel) => !existsSync(join(root, rel)));
+  if (missing.length > 0) {
+    throw new PfError("E_PF_CONFLICT", "Embedded UI assets are incomplete", {
+      reason: "embedded_ui_assets_missing",
+      missing,
+    });
+  }
+  let manifest: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(readFileSync(join(root, "asset-manifest.json"), "utf8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid manifest");
+    manifest = parsed;
+  } catch {
+    throw new PfError("E_PF_CONFLICT", "Embedded asset manifest is invalid", {
+      reason: "embedded_asset_manifest_invalid",
+    });
+  }
+  const assets = manifest.assets;
+  if (!assets || typeof assets !== "object" || Array.isArray(assets)) {
+    throw new PfError("E_PF_CONFLICT", "Embedded asset manifest is invalid", {
+      reason: "embedded_asset_manifest_invalid",
+    });
+  }
+  const manifestMissing: string[] = [];
+  for (const [rel, meta] of Object.entries(assets as Record<string, unknown>)) {
+    if (
+      !rel ||
+      rel.startsWith("/") ||
+      rel.includes("\\") ||
+      rel.split("/").includes("..") ||
+      !meta ||
+      typeof meta !== "object" ||
+      typeof (meta as Record<string, unknown>).sha256 !== "string"
+    ) {
+      throw new PfError("E_PF_CONFLICT", "Embedded asset manifest contains an invalid entry", {
+        reason: "embedded_asset_manifest_invalid",
+      });
+    }
+    if (!existsSync(join(root, rel))) manifestMissing.push(rel);
+  }
+  if (manifestMissing.length > 0) {
+    throw new PfError("E_PF_CONFLICT", "Embedded UI assets are incomplete", {
+      reason: "embedded_ui_assets_missing",
+      missing: manifestMissing,
+    });
+  }
+  return { root, embedded };
+}
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const MFA_TTL_MS = 5 * 60 * 1000;
@@ -145,6 +231,7 @@ interface RunningState {
   readonly companyName: string;
   readonly supportEmail: string;
   readonly trustProxy: boolean;
+  readonly uiAssetRoot: string;
 }
 
 function jsonStringify(value: unknown): string {
@@ -757,7 +844,7 @@ function verify(password: string, expectedHash: Buffer, salt: Buffer): boolean {
   return actual.length === expectedHash.length && timingSafeEqual(actual, expectedHash);
 }
 
-function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> | boolean {
+function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string, assetRoot: string): Promise<boolean> | boolean {
   let relativePath = "";
   if (pathname === "/app.js" || pathname === "/public.js" || pathname === "/app.css") relativePath = pathname.slice(1);
   else if (/^\/themes\/[a-z0-9-]+\.css$/.test(pathname)) {
@@ -773,8 +860,8 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
   } else {
     return false;
   }
-  const fullPath = resolve(DIST_DIR, relativePath);
-  if (fullPath !== DIST_DIR && !fullPath.startsWith(`${DIST_DIR}${sep}`)) return true;
+  const fullPath = resolve(assetRoot, relativePath);
+  if (fullPath !== assetRoot && !fullPath.startsWith(`${assetRoot}${sep}`)) return true;
   if (!existsSync(fullPath)) {
     sendJson(res, 404, { ok: false, code: "E_PF_NOT_FOUND", message: "Static asset not found", error: { code: "E_PF_NOT_FOUND", message: "Static asset not found" } });
     return true;
@@ -1089,7 +1176,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, state: R
     res.end();
     return;
   }
-  if (method === "GET" && serveStatic(req, res, pathname)) return;
+  if (method === "GET" && serveStatic(req, res, pathname, state.uiAssetRoot)) return;
 
   if (method === "POST" && pathname === "/api/auth/login") {
     checkOrigin(req);
@@ -1232,6 +1319,7 @@ async function openPreviewDriver(options: PreviewServerOptions): Promise<{
 
 export async function startPreviewServer(options: PreviewServerOptions): Promise<PreviewServerHandle> {
   validateOptions(options);
+  const uiAssets = resolveStaticAssetRoot(options);
   const bindHost = options.bindHost ?? "127.0.0.1";
   const opened = await openPreviewDriver(options);
   const driver = opened.driver;
@@ -1285,6 +1373,7 @@ export async function startPreviewServer(options: PreviewServerOptions): Promise
       companyName: PELICAN_COMPANY_NAME,
       supportEmail: pelicanEmail("support"),
       trustProxy: options.trustProxy === true,
+      uiAssetRoot: uiAssets.root,
     };
     server = createServer((req, res) => {
       void handleRequest(req, res, state).catch((error) => {
@@ -1340,7 +1429,7 @@ export async function startPreviewServer(options: PreviewServerOptions): Promise
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (!isSeaRuntime() && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   void startPreviewServer({ demoMode: true }).then((running) => {
     console.log(JSON.stringify({ url: running.url, port: running.port, credentials: running.credentials }));
     const shutdown = async () => {

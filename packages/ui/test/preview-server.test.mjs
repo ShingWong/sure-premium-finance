@@ -509,3 +509,26 @@ test("public account lookup hash and login lockout derivation helpers remain dom
   assert.equal(sha256Text("sure-pf-account:demo-pelican-pf:1234567890").length, 64);
   assert.equal(validRouting().length, 9);
 });
+
+test("preview server fails closed when embedded UI assets are incomplete", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sure-pf-preview-ui-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await assert.rejects(
+    () =>
+      startPreviewServer({
+        demoMode: true,
+        databaseUrl: join(dir, "preview.db"),
+        uiDir: dir,
+      }),
+    (error) => error.code === "E_PF_CONFLICT" && error.details?.reason === "embedded_ui_assets_missing",
+  );
+  await assert.rejects(
+    () =>
+      startPreviewServer({
+        demoMode: true,
+        databaseUrl: join(dir, "preview.db"),
+        uiDir: join(dir, "missing-ui"),
+      }),
+    (error) => error.code === "E_PF_CONFLICT" && error.details?.reason === "ui_assets_missing",
+  );
+});

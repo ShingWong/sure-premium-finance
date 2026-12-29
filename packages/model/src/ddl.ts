@@ -3,6 +3,7 @@
 // Dialect facts are read from the @shing.wong/sure-store contracts; renders
 // SQLite, Turso and PostgreSQL from one canonical PF_TABLES definition.
 
+import { existsSync } from "node:fs";
 import { getEngine, loadContracts } from "@shing.wong/sure-store";
 import type { EngineContract } from "@shing.wong/sure-store";
 import {
@@ -38,7 +39,11 @@ export interface PfSchemaDriver extends PfSchemaExecutor {
 let contractsCache: ReturnType<typeof loadContracts> | undefined;
 
 function contracts(): ReturnType<typeof loadContracts> {
-  if (!contractsCache) contractsCache = loadContracts();
+  if (!contractsCache) {
+    const envPath =
+      typeof process !== "undefined" && process.env ? process.env.SURE_STORE_CONTRACTS : undefined;
+    contractsCache = envPath && existsSync(envPath) ? loadContracts(envPath) : loadContracts();
+  }
   return contractsCache;
 }
 

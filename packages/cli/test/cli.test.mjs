@@ -39,17 +39,61 @@ function runCli(args) {
   };
 }
 
-test("CLI --license prints dual license, MIT SDK notice and source URL", () => {
+test("CLI --license prints dual license, complete MIT SDK notice and source URL", () => {
   const human = runCli(["--license"]);
   assert.equal(human.status, 0);
   assert.match(human.stdout, /AGPL-3\.0-or-later OR LicenseRef-Commercial/);
   assert.match(human.stdout, /MIT SDK notice/);
+  for (const sdk of [
+    "@shing.wong/sure-document",
+    "@shing.wong/sure-factor",
+    "@shing.wong/sure-state",
+    "@shing.wong/sure-store",
+    "@shing.wong/sure-ui",
+    "@shing.wong/sure-wasm-helper",
+    "@shing.wong/sure-worm",
+  ]) {
+    assert.ok(human.stdout.includes(sdk), `missing MIT SDK ${sdk}`);
+  }
   assert.match(human.stdout, /Corresponding Source: https:\/\/github\.com\/ShingWong\/sure-premium-finance/);
   const agent = runCli(["--agent", "--license"]);
   assert.equal(agent.status, 0);
   const parsed = JSON.parse(agent.stdout);
   assert.equal(parsed.ok, true);
   assert.equal(parsed.data.license, "AGPL-3.0-or-later OR LicenseRef-Commercial");
+});
+
+test("CLI --version and --agent --version report package version", () => {
+  const human = runCli(["--version"]);
+  assert.equal(human.status, 0);
+  assert.equal(human.stdout.trim(), "0.1.0-alpha.1");
+  const agent = runCli(["--agent", "--version"]);
+  assert.equal(agent.status, 0);
+  assert.deepEqual(JSON.parse(agent.stdout), {
+    ok: true,
+    data: { version: "0.1.0-alpha.1", name: "sure-premium-finance" },
+  });
+});
+
+test("CLI preview requires --db and returns E_PF_CLI_ARGS exit 2", () => {
+  const result = runCli(["--agent", "preview"]);
+  assert.equal(result.status, 2);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.ok, false);
+  assert.equal(parsed.error.code, "E_PF_CLI_ARGS");
+});
+
+test("CLI quote calculate is an alias for quote calc", () => {
+  const calc = runCli(["--agent", "quote", "calc", "--input", QUOTE_INPUT]);
+  const alias = runCli(["--agent", "quote", "calculate", "--input", QUOTE_INPUT]);
+  assert.equal(calc.status, 0);
+  assert.equal(alias.status, 0);
+  const calcParsed = JSON.parse(calc.stdout);
+  const aliasParsed = JSON.parse(alias.stdout);
+  assert.deepEqual(aliasParsed.data, calcParsed.data);
+  const invalid = runCli(["--agent", "quote", "calculate", "--input", "{"]);
+  assert.equal(invalid.status, 2);
+  assert.equal(JSON.parse(invalid.stdout).error.code, "E_PF_CLI_ARGS");
 });
 
 test("CLI --agent JSON envelope, human output and exact PfError exit codes", () => {

@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Commercial
 // Project Sure — dual-mode premium finance CLI (--agent JSON envelope + human).
 
-import { readFileSync } from "node:fs";
-import { resolve, relative, isAbsolute, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isSea } from "node:sea";
+import { PF_PACKAGE_VERSION } from "@shing.wong/sure-premium-finance-model";
 import {
   calculateQuote,
   parseDecimalToRational,
@@ -47,7 +49,7 @@ function normalizeCliError(error: unknown, fallbackCode: string, fallbackMessage
 
 export const CLI_LICENSE_TEXT = [
   "License: AGPL-3.0-or-later OR LicenseRef-Commercial",
-  "MIT SDK notice: uses MIT-licensed @shing.wong/sure-document, @shing.wong/sure-store, @shing.wong/sure-state, and @shing.wong/sure-worm SDK components.",
+  "MIT SDK notice: uses MIT-licensed @shing.wong/sure-document, @shing.wong/sure-factor, @shing.wong/sure-state, @shing.wong/sure-store, @shing.wong/sure-ui, @shing.wong/sure-wasm-helper, and @shing.wong/sure-worm SDK components.",
   "Corresponding Source: https://github.com/ShingWong/sure-premium-finance",
 ].join("\n");
 
@@ -58,6 +60,9 @@ interface ParsedArgs {
 
 const VALUE_FLAGS = new Set([
   "db",
+  "host",
+  "port",
+  "ui-dir",
   "company",
   "book",
   "actor",
@@ -105,7 +110,7 @@ const VALUE_FLAGS = new Set([
   "pg-url",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help", "force", "init-demo"]);
+const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help", "force", "init-demo", "version"]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const flags = new Map<string, string | boolean>();
@@ -152,6 +157,35 @@ function flagString(args: ParsedArgs, ...names: string[]): string | undefined {
 function flagBool(args: ParsedArgs, name: string): boolean {
   const value = args.flags.get(name);
   return value === true || value === "true" || value === "1";
+}
+
+function isSeaRuntime(): boolean {
+  try {
+    return isSea();
+  } catch {
+    return false;
+  }
+}
+
+function moduleRepoRoot(): string | null {
+  if (isSeaRuntime()) return null;
+  try {
+    const metaUrl = import.meta.url;
+    if (!metaUrl || !metaUrl.startsWith("file:")) return null;
+    return resolve(fileURLToPath(new URL("../../..", metaUrl)));
+  } catch {
+    return null;
+  }
+}
+
+function enclosingGitRoot(filePath: string): string | null {
+  let dir = dirname(resolve(filePath));
+  for (;;) {
+    if (existsSync(resolve(dir, ".git"))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
 }
 
 const RATIONAL_KEYS = new Set([
@@ -307,6 +341,59 @@ function buildContext(args: ParsedArgs, tx: any, host: any): any {
   });
 }
 
+async function runPreview(args: ParsedArgs): Promise<undefined> {
+  const dbPath = flagString(args, "db");
+  if (!dbPath) {
+    throw new CliError("E_PF_CLI_ARGS", "preview requires --db <path>", {
+      field: "db",
+      reason: "missing_preview_db_path",
+    });
+  }
+  const bindHost = flagString(args, "host") ?? "127.0.0.1";
+  const portText = flagString(args, "port");
+  let port = 0;
+  if (portText !== undefined) {
+    if (!/^\d+$/.test(portText)) {
+      throw new CliError("E_PF_CLI_ARGS", "--port must be an integer between 0 and 65535", {
+        field: "port",
+        reason: "invalid_port",
+      });
+    }
+    port = Number(portText);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new CliError("E_PF_CLI_ARGS", "--port must be an integer between 0 and 65535", {
+        field: "port",
+        reason: "invalid_port",
+      });
+    }
+  }
+  const uiDir = flagString(args, "ui-dir") ?? process.env.SURE_APP_UI_DIR;
+  const ui = await import("@shing.wong/sure-premium-finance-ui/preview-server");
+  const running = await ui.startPreviewServer({
+    demoMode: true,
+    databaseUrl: dbPath,
+    bindHost,
+    port,
+    initDemo: flagBool(args, "init-demo"),
+    ...(uiDir !== undefined ? { uiDir } : {}),
+  });
+  process.stdout.write(`PREVIEW_READY ${JSON.stringify({ url: running.url, port: running.port })}\n`);
+  await new Promise<void>((resolveClose) => {
+    let closing = false;
+    const shutdown = (): void => {
+      if (closing) return;
+      closing = true;
+      void running.close().then(
+        () => resolveClose(),
+        () => resolveClose(),
+      );
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+  });
+  return undefined;
+}
+
 async function run(args: ParsedArgs): Promise<unknown> {
   if (flagBool(args, "license")) {
     return { license: "AGPL-3.0-or-later OR LicenseRef-Commercial", text: CLI_LICENSE_TEXT };
@@ -316,6 +403,9 @@ async function run(args: ParsedArgs): Promise<unknown> {
     throw new CliError("E_PF_CLI_ARGS", "A command is required (use --license for license notice)", {
       reason: "missing_command",
     });
+  }
+  if (command === "preview") {
+    return await runPreview(args);
   }
   if (command === "schema" && subcommand === "apply") {
     const { applyPfSchema } = await import("@shing.wong/sure-premium-finance-model");
@@ -336,21 +426,28 @@ async function run(args: ParsedArgs): Promise<unknown> {
         reason: "missing_demo_db_path",
       });
     }
-    const repoRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
     const resolvedDb = resolve(dbPath);
-    const rel = relative(repoRoot, resolvedDb);
-    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+    const inside = (root: string): boolean => resolvedDb === root || resolvedDb.startsWith(`${root}${sep}`);
+    const rejectInsideRepository = (): never => {
       throw new CliError("E_PF_CLI_ARGS", "Demo seed databases must be stored outside the repository", {
         field: "db",
         reason: "demo_db_inside_repository",
       });
+    };
+    const uiDirEnv = process.env.SURE_APP_UI_DIR;
+    if (uiDirEnv) {
+      const uiRoot = resolve(uiDirEnv);
+      if (inside(uiRoot)) rejectInsideRepository();
     }
-    if (resolvedDb === repoRoot || resolvedDb.startsWith(`${repoRoot}${sep}`)) {
-      throw new CliError("E_PF_CLI_ARGS", "Demo seed databases must be stored outside the repository", {
-        field: "db",
-        reason: "demo_db_inside_repository",
-      });
+    const repoRoot = moduleRepoRoot();
+    if (repoRoot) {
+      const rel = relative(repoRoot, resolvedDb);
+      if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)) || inside(repoRoot)) {
+        rejectInsideRepository();
+      }
     }
+    const gitRoot = enclosingGitRoot(resolvedDb);
+    if (gitRoot && inside(gitRoot)) rejectInsideRepository();
     const { applyPfSchema } = await import("@shing.wong/sure-premium-finance-model");
     const host = await import("@shing.wong/sure-premium-finance-host-node");
     const driver = await host.createSqlitePfStoreDriver(dbPath);
@@ -365,7 +462,7 @@ async function run(args: ParsedArgs): Promise<unknown> {
       await driver.close();
     }
   }
-  if (command === "quote" && subcommand === "calc") {
+  if (command === "quote" && (subcommand === "calc" || subcommand === "calculate")) {
     const input = collectInput(args);
     return calculateQuote(input as never);
   }
@@ -572,10 +669,10 @@ function printHuman(result: unknown): void {
   );
 }
 
-async function main(): Promise<void> {
+export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   let args: ParsedArgs;
   try {
-    args = parseArgs(process.argv.slice(2));
+    args = parseArgs(argv);
   } catch (error) {
     const pf = normalizeCliError(error, "E_PF_CLI_ARGS", "Invalid CLI arguments");
     process.stdout.write(JSON.stringify({ ok: false, error: { code: pf.code, message: pf.message, details: pf.details } }) + "\n");
@@ -589,12 +686,23 @@ async function main(): Promise<void> {
     return;
   }
   const agent = flagBool(args, "agent");
+  if (flagBool(args, "version")) {
+    if (agent) {
+      process.stdout.write(
+        JSON.stringify({ ok: true, data: { version: PF_PACKAGE_VERSION, name: "sure-premium-finance" } }) + "\n",
+      );
+    } else {
+      process.stdout.write(PF_PACKAGE_VERSION + "\n");
+    }
+    return;
+  }
   if (flagBool(args, "license") && !agent) {
     process.stdout.write(CLI_LICENSE_TEXT + "\n");
     return;
   }
   try {
     const result = await run(args);
+    if (result === undefined) return;
     if (agent) {
       process.stdout.write(JSON.stringify({ ok: true, data: result }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
     } else {
@@ -616,6 +724,6 @@ async function main(): Promise<void> {
   }
 }
 
-if (process.argv[1] && process.argv[1].endsWith("cli.js")) {
-  await main();
+if (!isSeaRuntime() && process.argv[1] && process.argv[1].endsWith("cli.js")) {
+  void main();
 }
