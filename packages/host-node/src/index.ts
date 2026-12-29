@@ -2,6 +2,7 @@
 // Project Sure — premium finance host-node package public API.
 
 export * from "./driver.js";
+export * from "./secret-env.js";
 export * from "./tx-context.js";
 export * from "./pii-vault.js";
 export * from "./pan-guard.js";

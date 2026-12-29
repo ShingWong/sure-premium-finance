@@ -3,6 +3,7 @@
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { PfError } from "@shing.wong/sure-premium-finance-model";
+import { readPfSecretEnv } from "./secret-env.js";
 
 export type PfPiiKeyMaterial = string | Uint8Array;
 
@@ -55,7 +56,7 @@ export class PfPiiVault {
         }
       }
     } else {
-      const env = process.env.SURE_PF_PII_KEYS_JSON;
+      const env = readPfSecretEnv("SURE_PF_PII_KEYS_JSON");
       if (env) {
         const parsed = JSON.parse(env) as Record<string, string>;
         for (const [keyId, key] of Object.entries(parsed)) {
