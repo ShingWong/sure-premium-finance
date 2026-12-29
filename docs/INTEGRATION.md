@@ -9,7 +9,10 @@ integrity, GL posting, periods, audit and WORM evidence.
 ## Mode A — Embedded Vertical (single transaction)
 
 1. Provision `sure-accounting` with the vertical path (see
-   `docs/examples/mode-a.env.local.example`):
+   `docs/examples/mode-a.env.local.example`; in production, prefer
+   `<NAME>_FILE` `0600`/`0400` files or systemd `LoadCredential=` /
+   `CREDENTIALS_DIRECTORY` over raw secret env vars so keys stay out of
+   `/proc/<pid>/environ`):
 
    ```bash
    SURE_ACCOUNTING_VERTICALS=../sure-premium-finance \
