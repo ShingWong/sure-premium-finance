@@ -179,3 +179,14 @@ sure-pf --agent demo seed --db /path/outside/repo/demo.db [--init-demo] [--force
 ```
 
 Seeds the deterministic 28-contract Pelican Premium Finance LLC (Demo) dataset into a SQLite database outside the repository working tree. The guard is SEA-safe: it rejects databases inside `SURE_APP_UI_DIR`, any detected git checkout root, or the source repository while allowing temporary/external paths. An unmarked empty database requires `--init-demo`; without it seeding fails closed with `409 E_PF_CONFLICT` (`demo_marker_missing`). `--init-demo` writes the explicit portable `pf_demo_metadata` rows (`demo_marker = sure-pf-demo-v1`, `company_id = demo-pelican-pf`) before seeding. Repeating without `--force` returns `409 E_PF_CONFLICT` (`demo_already_seeded`). `--force` is permitted only when all existing `pf_*` rows belong to `demo-pelican-pf`; any non-demo company row returns `409 E_PF_CONFLICT` (`non_demo_data_present`) and is never deleted.
+
+## Universal `--dry-run`
+
+Every CLI route accepts `--dry-run` in human and `--agent` modes. Modes and envelopes match `sure-accounting/docs/CLI-DRY-RUN.md` independently (standalone `packages/cli/src/dry-run.ts`, zero `sure-accounting` runtime imports):
+
+- `rollback_tx`: pinned single-connection transaction with savepoints and PostgreSQL depth-1 micro-savepoints; returns `preview` after unconditional rollback (`dryRun`, `dryRunMode`, `wouldMutate`, `rolledBack`, `sideEffectsSuppressed`).
+- `plan_only`: `schema apply` and `demo seed` return read-only plans with `planPrecision`/`planMechanism`, `plan.command`, `plan.actions`, command-specific fields and `warnings`; no DB files/directories are created.
+- `read_noop`: `quote calc`/`quote calculate`, `reconcile`, `contract get/list`, `disbursement list`, `report`, `--license`/`--help`/`--version` return `{ dryRun: true, dryRunMode: "read_noop", wouldMutate: false, ... }`.
+- `preflight`: `preview --dry-run` validates DB/port/UI configuration and exits without binding/listening or creating files.
+
+Missing SQLite/Turso `--db` paths fail closed with `E_PF_NOT_FOUND` and zero files created. Human mode prefixes output with `[DRY RUN — no changes written]`.

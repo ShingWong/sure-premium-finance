@@ -13,6 +13,17 @@ import {
   rational,
   type Rational,
 } from "@shing.wong/sure-premium-finance-rules";
+import {
+  PF_DRY_RUN_HUMAN_PREFIX,
+  PF_DRY_RUN_INVENTORY,
+  createPfDryRunDriver,
+  planOnlyEnvelope,
+  preflightEnvelope,
+  readNoopEnvelope,
+  rollbackTxEnvelope,
+  type PfDryRunCollector,
+  type PfDryRunSideEffect,
+} from "./dry-run.js";
 
 class CliError extends Error {
   readonly code: string;
@@ -110,7 +121,7 @@ const VALUE_FLAGS = new Set([
   "pg-url",
 ]);
 
-const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help", "force", "init-demo", "version"]);
+const BOOLEAN_FLAGS = new Set(["agent", "mfa", "license", "help", "force", "init-demo", "version", "dry-run"]);
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const flags = new Map<string, string | boolean>();
@@ -289,6 +300,8 @@ function collectInput(args: ParsedArgs, skipFlags: readonly string[] = []): Reco
     "help",
     "input",
     "input-file",
+    "dry-run",
+    "dryRun",
     ...skipFlags,
   ]);
   for (const [key, value] of args.flags.entries()) {
@@ -299,19 +312,51 @@ function collectInput(args: ParsedArgs, skipFlags: readonly string[] = []): Reco
   return normalizeInput(base) as Record<string, any>;
 }
 
-async function openDriver(args: ParsedArgs, host: any): Promise<any> {
+function pfInventoryEntry(args: ParsedArgs): { key: string; entry: (typeof PF_DRY_RUN_INVENTORY)[string] } | null {
+  const [command, subcommand] = args.positional;
+  if (!command) return null;
+  let key = command;
+  if (command === "quote" && (subcommand === "calculate" || subcommand === "calc")) key = "quote calc";
+  else if (command === "schema" && subcommand === "apply") key = "schema apply";
+  else if (command === "demo" && subcommand === "seed") key = "demo seed";
+  else if (command === "report") key = "report";
+  else if (subcommand) key = `${command} ${subcommand}`;
+  const entry = PF_DRY_RUN_INVENTORY[key];
+  return entry ? { key, entry } : null;
+}
+
+async function openDriver(
+  args: ParsedArgs,
+  host: any,
+  options: { dryRun?: boolean; collector?: PfDryRunCollector } = {},
+): Promise<any> {
   const engine = flagString(args, "engine") ?? "sqlite";
-  if (engine === "sqlite") return host.createSqlitePfStoreDriver(flagString(args, "db") ?? ":memory:");
-  if (engine === "turso") return host.createTursoPfStoreDriver(flagString(args, "db") ?? ":memory:");
-  if (engine === "postgres") {
-    const options: Record<string, string> = {};
+  const dryRun = options.dryRun ?? flagBool(args, "dry-run");
+  let base: any;
+  if (engine === "sqlite") {
+    const dbPath = flagString(args, "db") ?? ":memory:";
+    if (dryRun && !dbPath.startsWith(":") && !existsSync(resolve(dbPath))) {
+      throw new CliError("E_PF_NOT_FOUND", `database file does not exist (dry-run will not create one): ${dbPath}`, { field: "db" });
+    }
+    base = await host.createSqlitePfStoreDriver(dbPath);
+  } else if (engine === "turso") {
+    const dbPath = flagString(args, "db") ?? ":memory:";
+    if (dryRun && !dbPath.startsWith(":") && !existsSync(resolve(dbPath))) {
+      throw new CliError("E_PF_NOT_FOUND", `database file does not exist (dry-run will not create one): ${dbPath}`, { field: "db" });
+    }
+    base = await host.createTursoPfStoreDriver(dbPath);
+  } else if (engine === "postgres") {
+    const pgOptions: Record<string, string> = {};
     const pgUrl = flagString(args, "pg-url");
     const schema = flagString(args, "schema");
-    if (pgUrl) options.connectionString = pgUrl;
-    if (schema) options.schema = schema;
-    return host.createPostgresPfStoreDriver(options);
+    if (pgUrl) pgOptions.connectionString = pgUrl;
+    if (schema) pgOptions.schema = schema;
+    base = await host.createPostgresPfStoreDriver(pgOptions);
+  } else {
+    throw new CliError("E_PF_CLI_ARGS", `Unsupported engine ${engine}`, { field: "engine" });
   }
-  throw new CliError("E_PF_CLI_ARGS", `Unsupported engine ${engine}`, { field: "engine" });
+  if (!dryRun) return base;
+  return createPfDryRunDriver(base, options.collector);
 }
 
 function buildContext(args: ParsedArgs, tx: any, host: any): any {
@@ -394,7 +439,10 @@ async function runPreview(args: ParsedArgs): Promise<undefined> {
   return undefined;
 }
 
-async function run(args: ParsedArgs): Promise<unknown> {
+async function runCore(
+  args: ParsedArgs,
+  extra: { collector?: PfDryRunCollector } = {},
+): Promise<unknown> {
   if (flagBool(args, "license")) {
     return { license: "AGPL-3.0-or-later OR LicenseRef-Commercial", text: CLI_LICENSE_TEXT };
   }
@@ -410,7 +458,7 @@ async function run(args: ParsedArgs): Promise<unknown> {
   if (command === "schema" && subcommand === "apply") {
     const { applyPfSchema } = await import("@shing.wong/sure-premium-finance-model");
     const host = await import("@shing.wong/sure-premium-finance-host-node");
-    const driver = await openDriver(args, host);
+    const driver = await openDriver(args, host, extra);
     try {
       const result = await applyPfSchema(driver);
       return { schemaVersion: result.schemaVersion, tables: result.tables, engine: result.engine, statements: result.statements.length };
@@ -468,7 +516,7 @@ async function run(args: ParsedArgs): Promise<unknown> {
   }
   if (command === "reconcile") {
     const host = await import("@shing.wong/sure-premium-finance-host-node");
-    const driver = await openDriver(args, host);
+    const driver = await openDriver(args, host, extra);
     try {
       return await driver.withTransaction(async (tx: any) => {
         const requestedCompany = flagString(args, "company");
@@ -518,7 +566,7 @@ async function run(args: ParsedArgs): Promise<unknown> {
     }
   }
   const host = await import("@shing.wong/sure-premium-finance-host-node");
-  const driver = await openDriver(args, host);
+  const driver = await openDriver(args, host, extra);
   try {
     return await driver.withTransaction(async (tx: any) => {
       const ctx = buildContext(args, tx, host);
@@ -652,6 +700,91 @@ async function run(args: ParsedArgs): Promise<unknown> {
   }
 }
 
+async function runPreviewDry(args: ParsedArgs): Promise<Record<string, unknown>> {
+  const dbPath = flagString(args, "db");
+  if (!dbPath) throw new CliError("E_PF_CLI_ARGS", "preview requires --db <path>", { field: "db", reason: "missing_preview_db_path" });
+  const portText = flagString(args, "port");
+  if (portText !== undefined && (!/^\d+$/.test(portText) || Number(portText) < 0 || Number(portText) > 65535)) {
+    throw new CliError("E_PF_CLI_ARGS", "--port must be an integer between 0 and 65535", { field: "port", reason: "invalid_port" });
+  }
+  if (!dbPath.startsWith(":") && !existsSync(resolve(dbPath))) {
+    throw new CliError("E_PF_NOT_FOUND", `database file does not exist (preflight will not create one): ${dbPath}`, { field: "db" });
+  }
+  const uiDir = flagString(args, "ui-dir") ?? process.env.SURE_APP_UI_DIR ?? null;
+  return preflightEnvelope({
+    command: "preview",
+    ready: true,
+    details: {
+      db: dbPath,
+      host: flagString(args, "host") ?? "127.0.0.1",
+      port: portText === undefined ? null : Number(portText),
+      uiDir,
+      bound: false,
+    },
+  });
+}
+
+async function runDemoSeedDry(args: ParsedArgs): Promise<Record<string, unknown>> {
+  const dbPath = flagString(args, "db");
+  if (!dbPath) {
+    throw new CliError("E_PF_CLI_ARGS", "demo seed requires --db <path>", { field: "db", reason: "missing_demo_db_path" });
+  }
+  const resolvedDb = resolve(dbPath);
+  const inside = (root: string): boolean => resolvedDb === root || resolvedDb.startsWith(`${root}${sep}`);
+  const rejectInsideRepository = (): never => {
+    throw new CliError("E_PF_CLI_ARGS", "Demo seed databases must be stored outside the repository", { field: "db", reason: "demo_db_inside_repository" });
+  };
+  const uiDirEnv = process.env.SURE_APP_UI_DIR;
+  if (uiDirEnv && inside(resolve(uiDirEnv))) rejectInsideRepository();
+  const repoRoot = moduleRepoRoot();
+  if (repoRoot) {
+    const rel = relative(repoRoot, resolvedDb);
+    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)) || inside(repoRoot)) rejectInsideRepository();
+  }
+  const gitRoot = enclosingGitRoot(resolvedDb);
+  if (gitRoot && inside(gitRoot)) rejectInsideRepository();
+  return planOnlyEnvelope({
+    command: "demo seed",
+    planPrecision: "deterministic",
+    planMechanism: "pure_plan",
+    actions: [{ action: "seed_demo_data", target: resolvedDb, summary: "validate demo seed guard and plan Pelican sample seed" }],
+    plan: { db: resolvedDb, contracts: 28, jurisdictions: 6, force: flagBool(args, "force"), initDemo: flagBool(args, "init-demo") },
+  });
+}
+
+async function run(args: ParsedArgs): Promise<unknown> {
+  if (!flagBool(args, "dry-run")) return runCore(args);
+  const route = pfInventoryEntry(args);
+  if (!route) return runCore(args);
+  const [command, subcommand] = args.positional;
+  if (route.key === "preview") return runPreviewDry(args);
+  if (route.key === "schema apply") {
+    const engine = flagString(args, "engine") ?? "sqlite";
+    const { renderPfSchema } = await import("@shing.wong/sure-premium-finance-model");
+    const rendered = renderPfSchema(engine);
+    return planOnlyEnvelope({
+      command: "schema apply",
+      planPrecision: "estimated",
+      planMechanism: "pure_plan",
+      actions: [{ action: "apply_pf_schema_plan", target: flagString(args, "db") ?? engine, summary: "render PF schema DDL plan without opening/creating DB" }],
+      plan: { engine, tables: rendered.tables, statements: rendered.statements.length, db: flagString(args, "db") ?? null },
+    });
+  }
+  if (route.key === "demo seed") return runDemoSeedDry(args);
+  if (route.entry.dryRunMode === "read_noop") {
+    const preview = await runCore(args);
+    return readNoopEnvelope(preview);
+  }
+  if (route.entry.dryRunMode === "plan_only") {
+    return runCore(args);
+  }
+  // rollback_tx: run the domain handler through the dry-run driver; its
+  // outer transaction rolls back and returns the preview.
+  const sideEffects: PfDryRunSideEffect[] = [];
+  const preview = await runCore(args, { collector: (entry) => sideEffects.push(entry) });
+  return rollbackTxEnvelope({ preview, sideEffectsSuppressed: sideEffects });
+}
+
 function printHuman(result: unknown): void {
   if (result && typeof result === "object") {
     const record = result as Record<string, unknown>;
@@ -679,15 +812,21 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     process.exitCode = pf.exitCode;
     return;
   }
+  const agent = flagBool(args, "agent");
+  const dryRun = flagBool(args, "dry-run");
   if (flagBool(args, "help")) {
-    process.stdout.write(
-      "Usage: pf [--db path] [--company id] [--actor id] [--role role] [--agency-scope id] [--mfa] [--idempotency-key key] [--agent] [--license] <command> ...\n",
-    );
+    const usage = "Usage: pf [--db path] [--company id] [--actor id] [--role role] [--agency-scope id] [--mfa] [--idempotency-key key] [--agent] [--license] [--dry-run] <command> ...";
+    if (dryRun) {
+      process.stdout.write(`${agent ? "" : PF_DRY_RUN_HUMAN_PREFIX + "\n"}${JSON.stringify({ ok: true, data: readNoopEnvelope({ help: usage }) })}\n`);
+    } else {
+      process.stdout.write(usage + "\n");
+    }
     return;
   }
-  const agent = flagBool(args, "agent");
   if (flagBool(args, "version")) {
-    if (agent) {
+    if (dryRun) {
+      process.stdout.write(`${agent ? "" : PF_DRY_RUN_HUMAN_PREFIX + "\n"}${JSON.stringify({ ok: true, data: readNoopEnvelope({ version: PF_PACKAGE_VERSION, name: "sure-premium-finance" }) })}\n`);
+    } else if (agent) {
       process.stdout.write(
         JSON.stringify({ ok: true, data: { version: PF_PACKAGE_VERSION, name: "sure-premium-finance" } }) + "\n",
       );
@@ -697,7 +836,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     return;
   }
   if (flagBool(args, "license") && !agent) {
-    process.stdout.write(CLI_LICENSE_TEXT + "\n");
+    if (dryRun) {
+      process.stdout.write(`${PF_DRY_RUN_HUMAN_PREFIX}\n${JSON.stringify({ license: "AGPL-3.0-or-later OR LicenseRef-Commercial", text: CLI_LICENSE_TEXT, dryRun: true, dryRunMode: "read_noop", wouldMutate: false })}\n`);
+    } else {
+      process.stdout.write(CLI_LICENSE_TEXT + "\n");
+    }
     return;
   }
   try {
@@ -706,6 +849,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     if (agent) {
       process.stdout.write(JSON.stringify({ ok: true, data: result }, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
     } else {
+      if (dryRun) process.stdout.write(PF_DRY_RUN_HUMAN_PREFIX + "\n");
       printHuman(result);
     }
   } catch (error) {
