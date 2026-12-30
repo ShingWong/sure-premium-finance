@@ -219,7 +219,13 @@ test("internal workbench: all 8 screens, 7 themes, 4 skins, accessibility, keybo
       await page.selectOption("#pf-theme-select", theme);
       await page.waitForFunction((name) => {
         const link = document.getElementById("pf-theme-css");
-        return link && link.getAttribute("href") === `/themes/${name}.css` && link.sheet;
+        return Boolean(
+          link &&
+          link.getAttribute("href") === `/themes/${name}.css` &&
+          link.sheet &&
+          typeof link.sheet.href === "string" &&
+          link.sheet.href.endsWith(`/themes/${name}.css`),
+        );
       }, theme);
       assert.equal(await page.locator("#pf-app").getAttribute("data-theme"), theme);
       const signature = await page.evaluate(() => {
@@ -244,7 +250,12 @@ test("internal workbench: all 8 screens, 7 themes, 4 skins, accessibility, keybo
         return (
           app?.getAttribute("data-skin") === name &&
           link?.getAttribute("href") === `/skins/${name}.css` &&
-          Boolean(link && link.sheet)
+          Boolean(
+            link &&
+            link.sheet &&
+            typeof link.sheet.href === "string" &&
+            link.sheet.href.endsWith(`/skins/${name}.css`),
+          )
         );
       }, skin);
       const radius = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pf-radius").trim());
